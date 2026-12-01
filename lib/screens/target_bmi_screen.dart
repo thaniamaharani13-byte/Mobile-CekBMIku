@@ -8,6 +8,8 @@ import '../blocs/auth/auth_bloc.dart';
 import '../cubits/profile/profile_cubit.dart';
 import '../models/models.dart';
 import '../services/goal_store.dart';
+import '../widgets/feature_guide_host.dart';
+import '../widgets/bmi_point_tooltip_chart.dart';
 
 /// UI Target BMIku / ProgressBMIku berdasarkan dua desain.
 /// Navbar tetap di ShellScreen, terpisah dari scroll di halaman ini.
@@ -34,6 +36,9 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
   BmiGoal? _goal;
   bool _loading = true;
   bool _saving = false;
+  final _guideTabs = GlobalKey();
+  final _guideInputs = GlobalKey();
+  final _guideSave = GlobalKey();
 
   String? get _email => context.read<AuthBloc>().state.user?.email;
 
@@ -206,14 +211,8 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
     if (email == null) return;
     final sorted = [...history]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     final latest = sorted.isEmpty ? null : sorted.first;
-    // Titik awal progres diambil dari pemeriksaan paling awal yang berada
-    // di dalam periode yang dipilih. Bila belum ada, tunggu pemeriksaan baru.
-    final periodHistory = sorted.where((r) =>
-        !r.createdAt.isBefore(_startDate) &&
-        r.createdAt.isBefore(DateTime(_deadlineDate!.year,
-            _deadlineDate!.month, _deadlineDate!.day + 1))).toList()
-      ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
-    final baseline = periodHistory.isEmpty ? null : periodHistory.first;
+    // Pengukuran terakhir SEBELUM target disimpan adalah titik awal.
+    // Hasil setelah menekan Simpan Target akan menjadi progres baru.
     final now = DateTime.now();
     final newGoal = BmiGoal(
       kind: GoalKind.weight,
@@ -221,8 +220,8 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
       createdAt: now,
       startDate: _startDate,
       deadline: _deadlineDate!,
-      baselineValue: baseline?.weightKg,
-      heightAtCreation: baseline?.heightCm ?? latest?.heightCm,
+      baselineValue: latest?.weightKg,
+      heightAtCreation: latest?.heightCm,
     );
     setState(() => _saving = true);
     try {
@@ -286,6 +285,8 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
 
   Widget _targetForm(List<BmiResult> history) {
     return _panel(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      KeyedSubtree(key: _guideInputs, child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('Target Berat Badan (kg)',
         style: TextStyle(color: muted, fontSize: 11.5, fontWeight: FontWeight.w600)),
       const SizedBox(height: 6),
@@ -318,8 +319,9 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
       const SizedBox(height: 8),
       const Text('Periode pemantauan dimulai dari Tanggal Mulai hingga Batas Pencapaian Target.',
         style: TextStyle(color: muted, fontSize: 10.5, height: 1.4)),
+      ])),
       const SizedBox(height: 14),
-      SizedBox(
+      KeyedSubtree(key: _guideSave, child: SizedBox(
         width: double.infinity,
         height: 48,
         child: FilledButton(
@@ -329,7 +331,7 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
           child: Text(_saving ? 'Menyimpan...' : 'Simpan Target',
             style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800)),
         ),
-      ),
+      )),
     ]));
   }
 
@@ -400,8 +402,11 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
 
   Widget _targetTab(List<BmiResult> history) {
     final goal = _goal;
-    final records = goal == null ? <BmiResult>[] : GoalStore.recordsInPeriod(history, goal);
-    final current = goal == null ? null : GoalStore.currentValue(records, goal.kind);
+    // Nilai terkini dan selisih selalu mengikuti pemeriksaan TERAKHIR yang
+    // juga dipakai Riwayat BMI, meskipun dilakukan sebelum Tanggal Mulai.
+    // Penyaringan periode hanya berlaku untuk persentase progres target.
+    final records = goal == null ? <BmiResult>[] : GoalStore.recordsSinceTarget(history, goal);
+    final current = goal == null ? null : GoalStore.currentValue(history, goal.kind);
     final difference = current == null || goal == null ? null : (current - goal.value).abs();
     final progress = GoalStore.progressForTarget(history, goal);
     final isWeight = goal?.kind == GoalKind.weight;
@@ -433,7 +438,7 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
         Row(children: [
           const Text('Progress', style: TextStyle(color: muted, fontSize: 11)),
           const Spacer(),
-          Text(goal == null || GoalStore.baselineForTarget(history, goal) == null ? '—' : '${(progress * 100).round()}%',
+          Text(goal == null || records.isEmpty ? '—' : '${(progress * 100).round()}%',
             style: const TextStyle(color: navy, fontWeight: FontWeight.w800, fontSize: 12)),
         ]),
         const SizedBox(height: 8),
@@ -445,7 +450,9 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
         const SizedBox(height: 10),
         Text(goal == null ? 'Simpan target untuk memulai progres.' :
           current == null ? 'Hitung BMI pertama kali agar progres dapat dipantau.' :
-          'Selisih menuju targetmu ${_num(difference!)}$unit. Tetap semangat!',
+          records.isEmpty
+            ? 'Selisih terkini ${_num(difference!)}$unit. Cek BMI setelah menyimpan target untuk mulai melacak progres.'
+            : 'Selisih menuju targetmu ${_num(difference!)}$unit. Tetap semangat!',
           style: const TextStyle(color: muted, fontSize: 11, height: 1.5)),
         if (history.isNotEmpty) ...[
           const SizedBox(height: 9),
@@ -470,12 +477,14 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
 
   String _status(BmiGoal? goal, List<BmiResult> history, double progress) {
     if (goal == null) return 'Belum Ada Target';
-    final records = GoalStore.recordsInPeriod(history, goal);
+    final records = GoalStore.recordsSinceTarget(history, goal);
     if (records.isEmpty || GoalStore.baselineForTarget(history, goal) == null) return 'Menunggu Pemeriksaan';
     final current = GoalStore.currentValue(records, goal.kind)!;
     final change = goal.value - GoalStore.baselineForTarget(history, goal)!;
-    if (change.abs() < 0.01 || (change < 0 && current <= goal.value) ||
+    if ((change.abs() < 0.01 && (current - goal.value).abs() < 0.05) ||
+        (change < 0 && current <= goal.value) ||
         (change > 0 && current >= goal.value)) return 'Target Tercapai!';
+    if (records.length == 1 && progress == 0) return 'Progres Dimulai';
     if (progress >= 0.8) return 'Hampir Tercapai';
     if (progress >= 0.4) return 'Terus Maju';
     return 'Masih Banyak';
@@ -513,12 +522,22 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
   Widget _progressTab(List<BmiResult> history) {
     final goal = _goal;
     final progress = GoalStore.progressForTarget(history, goal);
-    final periodHistory = goal == null ? <BmiResult>[] : GoalStore.recordsInPeriod(history, goal);
-    final current = goal == null ? null : GoalStore.currentValue(periodHistory, goal.kind);
+    final periodHistory = goal == null ? <BmiResult>[] : GoalStore.recordsSinceTarget(history, goal);
+    // Angka "Saat Ini" dan "Selisih" mengikuti pemeriksaan terbaru.
+    // Persentase dan grafik hanya memakai cek yang terjadi sejak target dibuat.
+    final current = goal == null ? null : GoalStore.currentValue(history, goal.kind);
     final delta = current == null || goal == null ? null : (goal.value - current).abs();
     final unit = goal?.kind == GoalKind.weight ? ' kg' : '';
-    final bmi = goal?.targetBmi;
-    final hasData = GoalStore.baselineForTarget(history, goal) != null;
+    // Jika target dibuat sebelum BMI pertama kali, gunakan tinggi badan dari
+    // pemeriksaan terbaru untuk menghitung garis Target BMI pada grafik.
+    final latest = history.isEmpty ? null : _sorted(history).first;
+    double? targetBmi = goal?.targetBmi;
+    if (targetBmi == null && goal?.kind == GoalKind.weight && latest != null && latest.heightCm > 0) {
+      final metres = latest.heightCm / 100;
+      targetBmi = goal!.value / (metres * metres);
+    }
+    final bmi = targetBmi;
+    final hasData = periodHistory.isNotEmpty;
     return Column(children: [
       const SizedBox(height: 20),
       _panel(Column(children: [
@@ -546,7 +565,9 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
               ? 'Belum ada target. Buka tab Target BMI untuk menyimpannya.'
               : current == null
                 ? 'Belum ada data pemeriksaan. Hitung BMI untuk memulai.'
-                : 'Target ${goal.kind == GoalKind.weight ? 'berat badan' : 'BMI'} masih tersisa ${_num(delta!)}$unit.',
+                : periodHistory.isEmpty
+                  ? 'Nilai terkini mengikuti Riwayat BMI. Lakukan pemeriksaan baru setelah target disimpan untuk mulai melacak progres.'
+                  : 'Sudah ada ${periodHistory.length} pemeriksaan setelah target dibuat. Selisih menuju target ${_num(delta!)}$unit.',
             style: const TextStyle(color: muted, fontSize: 11.5, height: 1.5))),
       ]), color: wash, padding: const EdgeInsets.all(20)),
       const SizedBox(height: 18),
@@ -579,11 +600,47 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
           ],
         ]),
         const SizedBox(height: 8),
-        SizedBox(height: 191, width: double.infinity,
-          child: periodHistory.isEmpty
-            ? const Center(child: Text('Belum ada pemeriksaan pada periode target.',
-                textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 11.5)))
-            : CustomPaint(painter: _TargetLinePainter(periodHistory, bmi), child: const SizedBox.expand())),
+        // Grafik ProgressBMIku memakai pemeriksaan dari Riwayat BMI
+        // sejak target disimpan (semua titik, termasuk cek di hari sama).
+        LayoutBuilder(builder: (context, constraints) {
+          if (periodHistory.isEmpty) {
+            return const SizedBox(
+              height: 191,
+              child: Center(child: Text('Belum ada pemeriksaan setelah target ditetapkan.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: muted, fontSize: 11.5))),
+            );
+          }
+          final chartWidth = math.max(
+            constraints.maxWidth,
+            54.0 * periodHistory.length + 44.0,
+          );
+          return SizedBox(
+            height: 195,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: chartWidth,
+                height: 195,
+                child: BmiPointTooltipChart(
+                  history: periodHistory,
+                  targetBmi: bmi,
+                  painter: _TargetLinePainter(periodHistory, bmi),
+                ),
+              ),
+            ),
+          );
+        }),
+        if (periodHistory.isNotEmpty) const Padding(
+          padding: EdgeInsets.only(top: 3),
+          child: Text('Sentuh atau geser grafik untuk melihat BMI dan berat badan setiap pemeriksaan.',
+            style: TextStyle(color: muted, fontSize: 10.5)),
+        ),
+        if (periodHistory.length > 5) const Padding(
+          padding: EdgeInsets.only(top: 3),
+          child: Text('Geser untuk melihat seluruh pemeriksaan setelah target dibuat.',
+            style: TextStyle(color: muted, fontSize: 10.5)),
+        ),
         if (periodHistory.length == 1) const Padding(
           padding: EdgeInsets.only(top: 3),
           child: Text('Tambahkan pemeriksaan BMI untuk melihat garis perkembangan.',
@@ -597,8 +654,27 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final history = context.watch<ProfileCubit>().state.history;
-    return Align(
+    final email = context.watch<AuthBloc>().state.user?.email;
+    // Jangan tampilkan data akun lain saat perpindahan sesi masih diproses.
+    final history = context.watch<ProfileCubit>().state.history
+        .where((item) => email != null && item.userEmail == email)
+        .toList();
+    return FeatureGuideHost(
+      featureId: 'target',
+      email: email,
+      enabled: !_loading && !widget.showProgress,
+      steps: [
+        FeatureGuideStep(target: _guideTabs,
+          title: 'Kenali Target BMI dan progresmu',
+          description: 'Atur target berat badan di Target BMI. Buka ProgressBMIku untuk melihat perkembangannya.'),
+        FeatureGuideStep(target: _guideInputs,
+          title: 'Tentukan target dan waktunya',
+          description: 'Isi Target Berat Badan, Tanggal Mulai, dan Batas Pencapaian Target sesuai rencanamu.'),
+        FeatureGuideStep(target: _guideSave,
+          title: 'Simpan target sehatmu',
+          description: 'Periksa kembali target dan tanggalmu, lalu tekan Simpan Target untuk mulai memantau progres.'),
+      ],
+      child: Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 630),
@@ -607,12 +683,12 @@ class _TargetBmiScreenState extends State<TargetBmiScreen> {
             : ListView(
                 padding: const EdgeInsets.fromLTRB(24, 7, 24, 32),
                 children: [
-                  _tabs(),
+                  KeyedSubtree(key: _guideTabs, child: _tabs()),
                   if (widget.showProgress) _progressTab(history) else _targetTab(history),
                 ],
               ),
       ),
-    );
+    ));
   }
 }
 
@@ -623,72 +699,116 @@ class _TargetLinePainter extends CustomPainter {
   final double? targetBmi;
   static const blue = Color(0xFF2962EF);
   static const muted = Color(0xFF788BAB);
-  static const grid = Color(0xFFDEE7F3);
+  static const grid = Color(0xFFDDE7F3);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final data = [...history]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
-    final shown = data.length <= 7 ? data : data.sublist(data.length - 7);
-    if (shown.isEmpty) return;
-    final values = shown.map((e) => e.bmi).toList();
+    // Urutan dan titik disamakan dengan grafik Riwayat BMI: satu titik
+    // untuk setiap BmiResult, tanpa penggabungan per hari atau per bulan.
+    final data = List<BmiResult>.of(history)
+      ..sort((a, b) {
+        final ordered = a.createdAt.compareTo(b.createdAt);
+        return ordered != 0 ? ordered : a.id.compareTo(b.id);
+      });
+    if (data.isEmpty) return;
+
+    final values = data.map((item) => item.bmi).toList();
     final allValues = [...values, if (targetBmi != null) targetBmi!];
-    double min = allValues.reduce(math.min);
-    double max = allValues.reduce(math.max);
-    final span = math.max(4.0, max - min);
-    min -= span * 0.25;
-    max += span * 0.25;
+    double minVal = allValues.reduce(math.min);
+    double maxVal = allValues.reduce(math.max);
+    final padding = math.max(0.5, (maxVal - minVal) * 0.25);
+    minVal = math.max(0.0, minVal - padding);
+    maxVal += padding;
+    if (maxVal - minVal < 0.01) maxVal = minVal + 1;
 
-    const left = 31.0;
-    const top = 7.0;
-    const bottom = 28.0;
-    final width = math.max(1.0, size.width - left - 6);
+    const left = 41.0;
+    const top = 10.0;
+    const bottom = 40.0;
+    const right = 14.0;
+    final width = math.max(1.0, size.width - left - right);
     final height = math.max(1.0, size.height - top - bottom);
-    double y(double v) => top + height * (1 - (v - min) / (max - min));
+    double y(double value) =>
+        top + height * (1 - (value - minVal) / (maxVal - minVal));
 
-    for (var i = 0; i < 4; i++) {
-      final gridY = top + height * i / 3;
-      canvas.drawLine(Offset(left, gridY), Offset(size.width - 6, gridY),
-        Paint()..color = grid..strokeWidth = 1);
-      _text(canvas, (max - (max - min) * i / 3).toStringAsFixed(0),
-        Offset(1, gridY - 7), 10, muted);
+    final gridPen = Paint()..color = grid..strokeWidth = 1;
+    for (var i = 0; i <= 3; i++) {
+      final lineY = top + height * i / 3;
+      canvas.drawLine(Offset(left, lineY),
+          Offset(size.width - right, lineY), gridPen);
+      _write(canvas,
+          (maxVal - (maxVal - minVal) * i / 3).toStringAsFixed(1).replaceAll('.', ','),
+          Offset(0, lineY - 7), 9, muted);
     }
+
     if (targetBmi != null) {
-      final yTarget = y(targetBmi!);
-      final pen = Paint()..color = blue..strokeWidth = 1.5;
-      for (double x = left; x < size.width - 6; x += 8) {
-        canvas.drawLine(Offset(x, yTarget), Offset(math.min(x + 4, size.width - 6), yTarget), pen);
+      final targetY = y(targetBmi!);
+      final pen = Paint()..color = const Color(0xAA2962EF)..strokeWidth = 1.5;
+      for (double x = left; x < size.width - right; x += 8) {
+        canvas.drawLine(
+          Offset(x, targetY),
+          Offset(math.min(x + 4, size.width - right), targetY),
+          pen,
+        );
       }
     }
 
-    final coords = <Offset>[];
-    for (var i = 0; i < shown.length; i++) {
-      final x = left + (shown.length == 1 ? width / 2 : width * i / (shown.length - 1));
-      coords.add(Offset(x, y(shown[i].bmi)));
+    final points = <Offset>[];
+    for (var i = 0; i < data.length; i++) {
+      final x = left + (data.length == 1
+          ? width / 2
+          : width * i / (data.length - 1));
+      points.add(Offset(x, y(data[i].bmi)));
     }
-    final pen = Paint()..color = blue..strokeWidth = 2.5..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round;
-    final path = Path()..moveTo(coords.first.dx, coords.first.dy);
-    for (var i = 1; i < coords.length; i++) {
-      path.lineTo(coords[i].dx, coords[i].dy);
+    if (points.length > 1) {
+      final path = Path()..moveTo(points.first.dx, points.first.dy);
+      for (final p in points.skip(1)) {
+        path.lineTo(p.dx, p.dy);
+      }
+      canvas.drawPath(path, Paint()
+        ..color = blue
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round);
     }
-    canvas.drawPath(path, pen);
-    for (var i = 0; i < coords.length; i++) {
-      canvas.drawCircle(coords[i], 3.5, Paint()..color = Colors.white);
-      canvas.drawCircle(coords[i], 2.5, Paint()..color = blue);
-      final d = shown[i].createdAt;
-      const months = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
-      final label = '${d.day} ${months[d.month - 1]}';
-      final tp = TextPainter(text: TextSpan(text: label,
-          style: const TextStyle(color: muted, fontSize: 9)),
-        textDirection: TextDirection.ltr, maxLines: 1)..layout();
-      tp.paint(canvas, Offset((coords[i].dx - tp.width / 2).clamp(0, size.width - tp.width).toDouble(), size.height - 18));
+
+    final countsByDay = <String, int>{};
+    for (final item in data) {
+      final date = item.createdAt;
+      final key = '${date.year}-${date.month}-${date.day}';
+      countsByDay[key] = (countsByDay[key] ?? 0) + 1;
+    }
+    for (var i = 0; i < points.length; i++) {
+      canvas.drawCircle(points[i], 4.2, Paint()..color = blue);
+      canvas.drawCircle(points[i], 1.5, Paint()..color = Colors.white);
+      final date = data[i].createdAt;
+      final key = '${date.year}-${date.month}-${date.day}';
+      final day = '${date.day}/${date.month}';
+      final clock = '${date.hour.toString().padLeft(2, '0')}:'
+          '${date.minute.toString().padLeft(2, '0')}';
+      final label = countsByDay[key]! > 1 ? '$day\n$clock' : day;
+      _writeCentered(canvas, label, points[i].dx, size.height - 31);
     }
   }
 
-  void _text(Canvas canvas, String value, Offset location, double size, Color color) {
-    final painter = TextPainter(text: TextSpan(text: value,
-        style: TextStyle(color: color, fontSize: size)), textDirection: TextDirection.ltr)..layout();
-    painter.paint(canvas, location);
+  void _write(Canvas canvas, String value, Offset point,
+      double fontSize, Color color) {
+    final painter = TextPainter(
+      text: TextSpan(text: value,
+          style: TextStyle(color: color, fontSize: fontSize)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    painter.paint(canvas, point);
+  }
+
+  void _writeCentered(Canvas canvas, String label, double x, double y) {
+    final painter = TextPainter(
+      text: TextSpan(text: label,
+          style: const TextStyle(color: muted, fontSize: 9.5, height: 1.15)),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: 50);
+    painter.paint(canvas, Offset(x - painter.width / 2, y));
   }
 
   @override

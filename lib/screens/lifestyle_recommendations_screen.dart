@@ -11,7 +11,10 @@ import '../models/models.dart';
 /// Semua gambar tersimpan sebagai asset lokal dari screenshot UI milik pengguna.
 /// Tidak ada bottom navigation pada halaman detail ini (seperti pada desain).
 class LifestyleRecommendationsScreen extends StatefulWidget {
-  const LifestyleRecommendationsScreen({super.key});
+  const LifestyleRecommendationsScreen({super.key, this.initialTab = 0});
+
+  /// 0: Makanan, 1: Aktivitas Fisik, 2: Gaya Hidup.
+  final int initialTab;
 
   @override
   State<LifestyleRecommendationsScreen> createState() =>
@@ -32,6 +35,9 @@ class _LifestyleRecommendationsScreenState
   @override
   void initState() {
     super.initState();
+    _selected = widget.initialTab >= 0 && widget.initialTab <= 2
+        ? widget.initialTab
+        : 0;
     final email = context.read<AuthBloc>().state.user?.email;
     if (email != null) {
       // Baca riwayat akun yang login, bukan data contoh dari desain.

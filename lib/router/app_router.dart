@@ -21,6 +21,7 @@ import '../screens/result_screen.dart';
 import '../screens/bmi_reminder_screen.dart';
 import '../screens/target_bmi_screen.dart';
 import '../screens/shell_screen.dart';
+import 'app_transitions.dart';
 import 'go_router_refresh_stream.dart';
 
 class AppRouter {
@@ -29,55 +30,78 @@ class AppRouter {
   final AuthBloc authBloc;
 
   late final GoRouter router = GoRouter(
-    initialLocation: '/login',
+    initialLocation: '/home?welcome=1',
     refreshListenable: GoRouterRefreshStream(authBloc.stream),
     redirect: _redirect,
     routes: [
+      // Transisi halaman diatur terpusat di app_transitions.dart:
+      // slide = halaman detail/layar penuh, fade = halaman akar,
+      // tab = perpindahan antar menu di dalam ShellScreen.
       GoRoute(
         path: '/login',
-        builder: (context, state) => const LoginScreen(),
+        pageBuilder: (context, state) =>
+            AppTransitions.slide(state, const LoginScreen()),
       ),
       GoRoute(
         path: '/register',
-        builder: (context, state) => const RegisterScreen(),
+        pageBuilder: (context, state) =>
+            AppTransitions.slide(state, const RegisterScreen()),
       ),
       ShellRoute(
-        builder: (context, state, child) => ShellScreen(
-          location: state.uri.path,
-          child: child,
+        pageBuilder: (context, state, child) => AppTransitions.fade(
+          state,
+          ShellScreen(
+            location: state.uri.path,
+            child: child,
+          ),
         ),
         routes: [
           GoRoute(
             path: '/home',
-            builder: (context, state) => const HomeScreen(),
+            pageBuilder: (context, state) => AppTransitions.tab(
+              state,
+              HomeScreen(
+                showWelcome: state.uri.queryParameters['welcome'] == '1',
+                showTour: state.uri.queryParameters['tour'] == '1',
+              ),
+            ),
           ),
           GoRoute(
             path: '/calculator',
-            builder: (context, state) => const BmiCalculatorScreen(),
+            pageBuilder: (context, state) =>
+                AppTransitions.tab(state, const BmiCalculatorScreen()),
           ),
           GoRoute(
             path: '/history',
-            builder: (context, state) => const BmiHistoryScreen(),
+            pageBuilder: (context, state) =>
+                AppTransitions.tab(state, const BmiHistoryScreen()),
           ),
           GoRoute(
             path: '/progress',
-            builder: (context, state) => const TargetBmiScreen(showProgress: true),
+            pageBuilder: (context, state) => AppTransitions.tab(
+              state,
+              const TargetBmiScreen(showProgress: true),
+            ),
           ),
           GoRoute(
             path: '/target',
-            builder: (context, state) => const TargetBmiScreen(),
+            pageBuilder: (context, state) =>
+                AppTransitions.tab(state, const TargetBmiScreen()),
           ),
           GoRoute(
             path: '/profile',
-            builder: (context, state) => const ProfileScreen(),
+            pageBuilder: (context, state) =>
+                AppTransitions.tab(state, const ProfileScreen()),
             routes: [
               GoRoute(
                 path: 'edit',
-                builder: (context, state) => const EditProfileScreen(),
+                pageBuilder: (context, state) =>
+                    AppTransitions.slide(state, const EditProfileScreen()),
               ),
               GoRoute(
                 path: 'feedback',
-                builder: (context, state) => const FeedbackScreen(),
+                pageBuilder: (context, state) =>
+                    AppTransitions.slide(state, const FeedbackScreen()),
               ),
             ],
           ),
@@ -85,23 +109,29 @@ class AppRouter {
       ),
       GoRoute(
         path: '/reminders',
-        builder: (context, state) => const BmiReminderScreen(),
+        pageBuilder: (context, state) =>
+            AppTransitions.slide(state, const BmiReminderScreen()),
       ),
       // Halaman detail berdiri sendiri, tanpa logo header dan navbar utama.
       GoRoute(
         path: '/notifications',
-        builder: (context, state) => const NotificationsScreen(),
+        pageBuilder: (context, state) =>
+            AppTransitions.slide(state, const NotificationsScreen()),
       ),
       GoRoute(
         path: '/articles',
-        builder: (context, state) => const ArticleScreen(),
+        pageBuilder: (context, state) =>
+            AppTransitions.slide(state, const ArticleScreen()),
         routes: [
           GoRoute(
             path: ':articleId',
-            builder: (context, state) {
+            pageBuilder: (context, state) {
               final id = state.pathParameters['articleId']!;
               final article = state.extra is ArticleItem ? state.extra as ArticleItem : null;
-              return ArticleDetailScreen(articleId: id, initialArticle: article);
+              return AppTransitions.slide(
+                state,
+                ArticleDetailScreen(articleId: id, initialArticle: article),
+              );
             },
           ),
         ],
@@ -110,18 +140,24 @@ class AppRouter {
       // bottom navigation milik ShellScreen (sesuai tiga desain UI).
       GoRoute(
         path: '/recommendations',
-        builder: (context, state) => const LifestyleRecommendationsScreen(),
+        pageBuilder: (context, state) => AppTransitions.slide(
+          state,
+          LifestyleRecommendationsScreen(
+            initialTab: int.tryParse(state.uri.queryParameters['tab'] ?? '') ?? 0,
+          ),
+        ),
       ),
       GoRoute(
         path: '/result',
-        builder: (context, state) {
+        pageBuilder: (context, state) {
           final result = state.extra is BmiResult ? state.extra as BmiResult : null;
-          return ResultScreen(result: result);
+          return AppTransitions.slide(state, ResultScreen(result: result));
         },
       ),
       GoRoute(
         path: '/admin',
-        builder: (context, state) => const AdminScreen(),
+        pageBuilder: (context, state) =>
+            AppTransitions.fade(state, const AdminScreen()),
       ),
     ],
   );
@@ -130,39 +166,30 @@ class AppRouter {
     final auth = authBloc.state;
     final location = state.uri.path;
     final isPublic = location == '/login' || location == '/register';
+    // Beranda boleh dilihat tanpa akun. Semua fitur lainnya wajib login.
+    // URL yang diminta disimpan untuk dibuka setelah berhasil masuk.
+    final isPreview = location == '/home';
 
-    // While checking a saved session, don't allow navigation into app pages.
+    // Beranda preview tetap dapat dibuka ketika sesi lama sedang diperiksa.
     if (auth.status == AuthStatus.initial || auth.status == AuthStatus.loading) {
-      return isPublic ? null : '/login';
+      return (isPublic || isPreview)
+          ? null
+          : '/login?redirect=${Uri.encodeComponent(state.uri.toString())}';
     }
 
-    // Guest and failed login must never access Home, BMI, Profile, or Admin.
+    // Pengunjung bisa melihat Beranda, tetapi harus login sebelum memakai fitur.
     if (!auth.isAuthenticated && !auth.isAdmin) {
-      if (isPublic) return null;
+      if (isPublic || isPreview) return null;
       return '/login?redirect=${Uri.encodeComponent(state.uri.toString())}';
     }
 
-    // Admin is restricted to the admin dashboard.
+    // Sesi tersimpan tidak otomatis melewati pop-up sambutan / Login.
+    if (isPublic || isPreview) return null;
+
     if (auth.isAdmin) {
       return location == '/admin' ? null : '/admin';
     }
-
-    // Regular users can only open standard user pages.
     if (location == '/admin') return '/home';
-    if (isPublic) {
-      final requested = state.uri.queryParameters['redirect'];
-      if (requested != null &&
-          requested.startsWith('/') &&
-          !requested.startsWith('//') &&
-          requested != '/login' &&
-          !requested.startsWith('/login?') &&
-          requested != '/register' &&
-          !requested.startsWith('/register?') &&
-          !requested.startsWith('/admin')) {
-        return requested;
-      }
-      return '/home';
-    }
     return null;
   }
 }

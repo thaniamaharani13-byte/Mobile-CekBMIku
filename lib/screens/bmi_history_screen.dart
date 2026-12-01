@@ -6,6 +6,8 @@ import 'package:go_router/go_router.dart';
 import '../blocs/auth/auth_bloc.dart';
 import '../cubits/profile/profile_cubit.dart';
 import '../models/models.dart';
+import '../widgets/feature_guide_host.dart';
+import '../widgets/bmi_point_tooltip_chart.dart';
 
 /// Riwayat BMI dengan grafik yang membaca pemeriksaan pengguna yang sebenarnya.
 class BmiHistoryScreen extends StatefulWidget {
@@ -21,9 +23,10 @@ class _BmiHistoryScreenState extends State<BmiHistoryScreen> {
   static const muted = Color(0xFF788BAB);
   static const border = Color(0xFFDDE7F5);
 
-  String _period = '6';
+  String _period = '1m';
   String _metric = 'bmi';
   bool _newestFirst = true;
+  final _guideChart = GlobalKey();
 
   @override
   void initState() {
@@ -37,10 +40,34 @@ class _BmiHistoryScreenState extends State<BmiHistoryScreen> {
   List<BmiResult> _filtered(List<BmiResult> history) {
     final sorted = List<BmiResult>.of(history)..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     if (_period == 'all') return sorted;
-    final months = int.parse(_period);
     final now = DateTime.now();
-    final from = DateTime(now.year, now.month - months + 1, 1);
+    late final DateTime from;
+    switch (_period) {
+      case '1w':
+        from = now.subtract(const Duration(days: 7));
+        break;
+      case '2w':
+        from = now.subtract(const Duration(days: 14));
+        break;
+      case '1m':
+        from = _monthsAgo(now, 1);
+        break;
+      case '3m':
+        from = _monthsAgo(now, 3);
+        break;
+      default:
+        from = now.subtract(const Duration(days: 30));
+    }
     return sorted.where((r) => !r.createdAt.isBefore(from) && !r.createdAt.isAfter(now)).toList();
+  }
+
+  // Mundur per bulan kalender dengan tanggal valid (mis. 31 Maret ke 28 Feb).
+  DateTime _monthsAgo(DateTime now, int count) {
+    final firstOfMonth = DateTime(now.year, now.month - count, 1);
+    final lastDay = DateTime(firstOfMonth.year, firstOfMonth.month + 1, 0).day;
+    return DateTime(firstOfMonth.year, firstOfMonth.month,
+        math.min(now.day, lastDay), now.hour, now.minute, now.second,
+        now.millisecond, now.microsecond);
   }
 
   Widget _historyTile(BmiResult r) {
@@ -132,17 +159,58 @@ class _BmiHistoryScreenState extends State<BmiHistoryScreen> {
           Text(_metric == 'bmi' ? 'Nilai BMI' : 'Berat badan (kg)', style: const TextStyle(color: blue, fontSize: 11)),
         ]),
         const SizedBox(height: 7),
-        SizedBox(
-          height: 185,
-          width: double.infinity,
-          child: selected.isEmpty
-            ? const Center(child: Text('Belum ada pemeriksaan dalam periode ini.',
-                textAlign: TextAlign.center, style: TextStyle(color: muted, fontSize: 12)))
-            : CustomPaint(
-                painter: _HistoryLineChart(data: selected, useBmi: _metric == 'bmi'),
-                child: const SizedBox.expand(),
+        LayoutBuilder(builder: (context, constraints) {
+          if (selected.isEmpty) {
+            return const SizedBox(
+              height: 185,
+              child: Center(child: Text(
+                'Belum ada pemeriksaan dalam periode ini.',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: muted, fontSize: 12),
+              )),
+            );
+          }
+
+          // Tiap hasil pemeriksaan adalah satu titik, termasuk beberapa
+          // pemeriksaan di hari/bulan yang sama. Grafik dapat digeser bila
+          // riwayat panjang agar titik dan label tetap mudah dibaca.
+          final chartWidth = math.max(
+            constraints.maxWidth,
+            54.0 * selected.length + 44.0,
+          );
+          return SizedBox(
+            height: 195,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: chartWidth,
+                height: 195,
+                child: BmiPointTooltipChart(
+                  history: selected,
+                  useBmi: _metric == 'bmi',
+                  painter: _HistoryLineChart(
+                    data: selected,
+                    useBmi: _metric == 'bmi',
+                  ),
+                ),
               ),
-        ),
+            ),
+          );
+        }),
+        if (selected.isNotEmpty)
+          const Padding(
+            padding: EdgeInsets.only(top: 3),
+            child: Text('Sentuh atau geser grafik untuk melihat BMI dan berat badan setiap pemeriksaan.',
+              style: TextStyle(fontSize: 10, color: muted)),
+          ),
+        if (selected.length > 5)
+          const Padding(
+            padding: EdgeInsets.only(top: 2),
+            child: Text(
+              'Geser grafik ke samping untuk melihat pemeriksaan lainnya.',
+              style: TextStyle(fontSize: 10, color: muted),
+            ),
+          ),
         if (selected.length == 1)
           const Padding(
             padding: EdgeInsets.only(top: 3),
@@ -153,9 +221,10 @@ class _BmiHistoryScreenState extends State<BmiHistoryScreen> {
           _selector(
             label: 'Periode', value: _period,
             options: const [
-              DropdownMenuItem(value: '3', child: Text('3 Bulan Terakhir')),
-              DropdownMenuItem(value: '6', child: Text('6 Bulan Terakhir')),
-              DropdownMenuItem(value: '12', child: Text('12 Bulan Terakhir')),
+              DropdownMenuItem(value: '1w', child: Text('1 Minggu')),
+              DropdownMenuItem(value: '2w', child: Text('2 Minggu')),
+              DropdownMenuItem(value: '1m', child: Text('1 Bulan')),
+              DropdownMenuItem(value: '3m', child: Text('3 Bulan')),
               DropdownMenuItem(value: 'all', child: Text('Semua Data')),
             ],
             onChanged: (v) { if (v != null) setState(() => _period = v); },
@@ -184,7 +253,15 @@ class _BmiHistoryScreenState extends State<BmiHistoryScreen> {
       ? b.createdAt.compareTo(a.createdAt)
       : a.createdAt.compareTo(b.createdAt));
 
-    return Align(
+    return FeatureGuideHost(
+      featureId: 'history',
+      email: email,
+      steps: [FeatureGuideStep(
+        target: _guideChart,
+        title: 'Grafik Perkembangan',
+        description: 'Pantau perubahan BMI-mu dari waktu ke waktu. Pilih periode dan tampilan grafik untuk melihat perkembanganmu.',
+      )],
+      child: Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 630),
@@ -195,7 +272,7 @@ class _BmiHistoryScreenState extends State<BmiHistoryScreen> {
             const SizedBox(height: 4),
             const Text('Pantau perubahan BMI dari waktu ke waktu.', style: TextStyle(color: muted, fontSize: 12.5)),
             const SizedBox(height: 20),
-            _chartCard(selected),
+            KeyedSubtree(key: _guideChart, child: _chartCard(selected)),
             const SizedBox(height: 21),
             Row(children: [
               const Expanded(child: Text('Riwayat Pemeriksaan', style: TextStyle(color: navy, fontSize: 16, fontWeight: FontWeight.w800))),
@@ -236,7 +313,7 @@ class _BmiHistoryScreenState extends State<BmiHistoryScreen> {
           ],
         ),
       ),
-    );
+    ));
   }
 }
 
@@ -249,64 +326,100 @@ class _HistoryLineChart extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    // Ambil pengukuran terakhir setiap bulan, hanya dari data pengguna.
-    final byMonth = <int, BmiResult>{};
-    for (final r in data) {
-      final key = r.createdAt.year * 12 + r.createdAt.month;
-      final existing = byMonth[key];
-      if (existing == null || existing.createdAt.isBefore(r.createdAt)) byMonth[key] = r;
-    }
-    final monthly = byMonth.values.toList()..sort((a, b) => a.createdAt.compareTo(b.createdAt));
-    final pointsData = monthly.length > 12 ? monthly.sublist(monthly.length - 12) : monthly;
+    // Jangan gabungkan catatan berdasarkan bulan: setiap pemeriksaan yang
+    // sudah tersimpan harus tetap menjadi satu titik grafik tersendiri.
+    final pointsData = List<BmiResult>.of(data)
+      ..sort((a, b) {
+        final order = a.createdAt.compareTo(b.createdAt);
+        return order != 0 ? order : a.id.compareTo(b.id);
+      });
     if (pointsData.isEmpty) return;
+
     final vals = pointsData.map((r) => useBmi ? r.bmi : r.weightKg).toList();
     double minVal = vals.reduce(math.min);
     double maxVal = vals.reduce(math.max);
-    final padding = math.max(1.0, (maxVal - minVal) * .25);
+    final padding = math.max(0.5, (maxVal - minVal) * 0.25);
     minVal = math.max(0, minVal - padding);
     maxVal += padding;
-    if (maxVal - minVal < 0.01) maxVal = minVal + 2;
+    if (maxVal - minVal < 0.01) maxVal = minVal + 1;
 
-    const left = 32.0;
-    const top = 5.0;
-    const bottom = 30.0;
-    const right = 9.0;
+    const left = 41.0;
+    const top = 10.0;
+    const bottom = 40.0;
+    const right = 14.0;
     final width = math.max(1.0, size.width - left - right);
     final height = math.max(1.0, size.height - top - bottom);
     final grid = Paint()..color = const Color(0xFFDDE7F5)..strokeWidth = 1;
     for (var i = 0; i <= 3; i++) {
       final y = top + height * i / 3;
       canvas.drawLine(Offset(left, y), Offset(size.width - right, y), grid);
-      _write(canvas, (maxVal - (maxVal - minVal) * i / 3).toStringAsFixed(0),
-        Offset(0, y - 7), 10, _muted);
+      final value = maxVal - (maxVal - minVal) * i / 3;
+      _write(canvas, value.toStringAsFixed(1).replaceAll('.', ','),
+        Offset(0, y - 7), 9, _muted);
     }
+
     final plot = <Offset>[];
     for (var i = 0; i < pointsData.length; i++) {
-      final x = left + (pointsData.length == 1 ? width / 2 : width * i / (pointsData.length - 1));
+      final x = left + (pointsData.length == 1
+          ? width / 2
+          : width * i / (pointsData.length - 1));
       final y = top + height * (1 - (vals[i] - minVal) / (maxVal - minVal));
       plot.add(Offset(x, y));
     }
+
     if (plot.length > 1) {
       final path = Path()..moveTo(plot.first.dx, plot.first.dy);
-      for (final p in plot.skip(1)) path.lineTo(p.dx, p.dy);
-      canvas.drawPath(path, Paint()..color = _blue..style = PaintingStyle.stroke..strokeWidth = 2.5..strokeCap = StrokeCap.round);
-    }
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
-    for (var i = 0; i < plot.length; i++) {
-      canvas.drawCircle(plot[i], 3.8, Paint()..color = _blue);
-      canvas.drawCircle(plot[i], 1.2, Paint()..color = Colors.white);
-      final label = months[pointsData[i].createdAt.month - 1];
-      // Hindari label tumpang tindih untuk data 7–12 bulan di HP kecil.
-      if (plot.length <= 6 || i % 2 == 0 || i == plot.length - 1) {
-        _write(canvas, label, Offset(plot[i].dx - 9, size.height - 19), 9.5, _muted);
+      for (final p in plot.skip(1)) {
+        path.lineTo(p.dx, p.dy);
       }
+      canvas.drawPath(path, Paint()
+        ..color = _blue
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round);
+    }
+
+    // Perbedaan waktu membantu membedakan hasil yang dilakukan pada hari sama.
+    final countsByDay = <String, int>{};
+    for (final item in pointsData) {
+      final date = item.createdAt;
+      final dayKey = '${date.year}-${date.month}-${date.day}';
+      countsByDay[dayKey] = (countsByDay[dayKey] ?? 0) + 1;
+    }
+    for (var i = 0; i < plot.length; i++) {
+      canvas.drawCircle(plot[i], 4.2, Paint()..color = _blue);
+      canvas.drawCircle(plot[i], 1.5, Paint()..color = Colors.white);
+
+      final date = pointsData[i].createdAt;
+      final dayKey = '${date.year}-${date.month}-${date.day}';
+      final dateLabel = '${date.day}/${date.month}';
+      final timeLabel = '${date.hour.toString().padLeft(2, '0')}:'
+          '${date.minute.toString().padLeft(2, '0')}';
+      final label = countsByDay[dayKey]! > 1
+          ? '$dateLabel\n$timeLabel'
+          : dateLabel;
+      _writeCentered(canvas, label, plot[i].dx, size.height - 31);
     }
   }
 
   void _write(Canvas canvas, String value, Offset point, double fontSize, Color color) {
-    final painter = TextPainter(text: TextSpan(text: value, style: TextStyle(color: color, fontSize: fontSize)), textDirection: TextDirection.ltr)
-      ..layout();
+    final painter = TextPainter(
+      text: TextSpan(text: value, style: TextStyle(color: color, fontSize: fontSize)),
+      textDirection: TextDirection.ltr,
+    )..layout();
     painter.paint(canvas, point);
+  }
+
+  void _writeCentered(Canvas canvas, String label, double x, double y) {
+    final painter = TextPainter(
+      text: TextSpan(text: label, style: const TextStyle(
+        color: _muted, fontSize: 9.5, height: 1.15,
+      )),
+      textAlign: TextAlign.center,
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: 50);
+    painter.paint(canvas, Offset(x - painter.width / 2, y));
   }
 
   @override

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
@@ -65,6 +66,9 @@ class BmiGoal {
 }
 
 class GoalStore {
+  /// Beranda memuat ulang target setelah perubahan dari tab Target/Progress.
+  static final ValueNotifier<int> targetChanges = ValueNotifier<int>(0);
+
   String _key(String email, String suffix) =>
       'cekbmiku_${email.trim().toLowerCase()}_$suffix';
 
@@ -99,6 +103,7 @@ class GoalStore {
     } else {
       await prefs.setDouble(_key(email, 'goal_bmi'), bmi);
     }
+    targetChanges.value++;
   }
 
   /// API lama masih dipakai Beranda dan fitur pendukung.
@@ -134,8 +139,24 @@ class GoalStore {
     return kind == GoalKind.weight ? latest.first.weightKg : latest.first.bmi;
   }
 
-  /// Pemeriksaan yang berada pada rentang tanggal mulai sampai batas target.
-  /// Batas akhir bersifat inklusif (hingga pukul 23:59 pada hari target).
+  /// Pemeriksaan setelah target disimpan sampai akhir batas pencapaian.
+  /// Tanggal Mulai tetap disimpan/ditampilkan sebagai rencana pemantauan,
+  /// tetapi cek yang dilakukan setelah target dibuat tidak dibuang ketika
+  /// Tanggal Mulai dipilih di masa depan.
+  static List<BmiResult> recordsSinceTarget(List<BmiResult> history, BmiGoal goal) {
+    final exclusiveEnd = DateTime(goal.deadline.year, goal.deadline.month, goal.deadline.day + 1);
+    return history.where((item) =>
+        !item.createdAt.isBefore(goal.createdAt) &&
+        item.createdAt.isBefore(exclusiveEnd)).toList()
+      ..sort((a, b) {
+        final order = a.createdAt.compareTo(b.createdAt);
+        return order != 0 ? order : a.id.compareTo(b.id);
+      });
+  }
+
+  /// API historis untuk pemeriksaan menurut tanggal mulai yang direncanakan.
+  /// Digunakan jika dibutuhkan periode kalender; bukan untuk progres setelah
+  /// target dibuat.
   static List<BmiResult> recordsInPeriod(List<BmiResult> history, BmiGoal goal) {
     final exclusiveEnd = DateTime(goal.deadline.year, goal.deadline.month, goal.deadline.day + 1);
     return history.where((item) =>
@@ -143,31 +164,42 @@ class GoalStore {
         item.createdAt.isBefore(exclusiveEnd)).toList();
   }
 
-  /// Pengukuran paling awal dalam periode menjadi titik awal progres.
-  /// Jika target baru disimpan dan sudah ada pengukuran pada periode itu,
-  /// baselineValue menyimpan nilainya sehingga tidak berubah saat ada data baru.
+  /// Titik awal: berat saat target disimpan. Untuk target versi lama yang
+  /// belum punya baseline, ambil pemeriksaan terakhir SEBELUM dibuat.
+  /// Jika target dibuat sebelum cek BMI pertama, cek pertama sesudah target
+  /// menjadi baseline; kemajuan persentase terlihat mulai cek berikutnya.
   static double? baselineForTarget(List<BmiResult> history, BmiGoal? target) {
     if (target == null) return null;
-    final withinPeriod = recordsInPeriod(history, target);
-    if (withinPeriod.isEmpty) return null;
     if (target.baselineValue != null) return target.baselineValue;
-    withinPeriod.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    final before = history.where((item) =>
+        !item.createdAt.isAfter(target.createdAt)).toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    if (before.isNotEmpty) {
+      return target.kind == GoalKind.weight
+          ? before.first.weightKg : before.first.bmi;
+    }
+    final after = recordsSinceTarget(history, target);
+    if (after.isEmpty) return null;
     return target.kind == GoalKind.weight
-        ? withinPeriod.first.weightKg : withinPeriod.first.bmi;
+        ? after.first.weightKg : after.first.bmi;
   }
 
-  /// Progres 0–1, dihitung dari pemeriksaan dalam periode target, bukan
-  /// dari selisih hari. Butuh setidaknya satu titik awal dan satu perubahan.
+  /// Persentase sama di Beranda, Target BMIku, dan ProgressBMIku.
+  /// 0% jika belum ada pemeriksaan setelah target atau belum ada perbaikan,
+  /// lalu naik proporsional terhadap jarak titik awal ke target (maks. 100%).
   static double progressForTarget(List<BmiResult> history, BmiGoal? target) {
     if (target == null) return 0;
-    final withinPeriod = recordsInPeriod(history, target);
-    if (withinPeriod.isEmpty) return 0;
-    final start = baselineForTarget(history, target);
-    if (start == null) return 0;
-    final current = currentValue(withinPeriod, target.kind)!;
-    final distance = target.value - start;
-    if (distance.abs() < 0.0001) return 1;
-    return ((current - start) / distance).clamp(0.0, 1.0).toDouble();
+    final after = recordsSinceTarget(history, target);
+    if (after.isEmpty) return 0;
+    final baseline = baselineForTarget(history, target);
+    if (baseline == null) return 0;
+    final current = target.kind == GoalKind.weight
+        ? after.last.weightKg : after.last.bmi;
+    final needed = target.value - baseline;
+    if (needed.abs() < 0.0001) {
+      return (current - target.value).abs() < 0.05 ? 1.0 : 0.0;
+    }
+    return ((current - baseline) / needed).clamp(0.0, 1.0).toDouble();
   }
 
   /// Perhitungan progres lama tetap tersedia untuk halaman lama.

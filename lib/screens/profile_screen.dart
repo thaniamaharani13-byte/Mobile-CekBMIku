@@ -11,6 +11,7 @@ import '../blocs/auth/auth_bloc.dart';
 import '../cubits/profile/profile_cubit.dart';
 import '../services/bmi_reminder_service.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/feature_guide_host.dart';
 
 /// Profil pengguna berdasarkan rancangan UI CekBMIku.
 /// Bagian navbar dan header utama tetap dikelola ShellScreen.
@@ -31,6 +32,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   File? _avatarFile;
   DateTime? _joinedAt;
   bool _reminderEnabled = false;
+  final _guideNotifications = GlobalKey();
 
   String? get _email => context.read<AuthBloc>().state.user?.email;
   String _avatarKey(String email) =>
@@ -162,7 +164,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
           return const Center(child: CircularProgressIndicator());
         }
 
-        return PageWidth(
+        return FeatureGuideHost(
+          featureId: 'profile',
+          email: context.watch<AuthBloc>().state.user?.email,
+          steps: [FeatureGuideStep(
+            target: _guideNotifications,
+            title: 'Atur notifikasi',
+            description: 'Ketuk Pengaturan Notifikasi untuk mengatur pengingat hidup sehatmu.',
+          )],
+          child: PageWidth(
           child: ListView(
             padding: const EdgeInsets.fromLTRB(24, 12, 24, 28),
             children: [
@@ -253,14 +263,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     padding: EdgeInsets.symmetric(horizontal: 16),
                     child: Divider(height: 1, color: _border),
                   ),
-                  _settingsTile(
+                  KeyedSubtree(key: _guideNotifications, child: _settingsTile(
                     icon: Icons.notifications_none_outlined,
                     title: 'Pengaturan Notifikasi',
                     subtitle: _reminderEnabled
                         ? 'Pengingat hidup sehat aktif'
                         : 'Atur pengingat pemeriksaan BMI',
                     onTap: _openReminders,
-                  ),
+                  )),
                 ]),
               ),
               const SizedBox(height: 18),
@@ -284,7 +294,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 style: TextStyle(color: _muted, fontSize: 11))),
             ],
           ),
-        );
+        ));
       },
     );
   }

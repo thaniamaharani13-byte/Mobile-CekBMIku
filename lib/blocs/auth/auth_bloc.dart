@@ -21,17 +21,10 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     AuthAppStarted event,
     Emitter<AuthState> emit,
   ) async {
-    emit(const AuthState(status: AuthStatus.loading));
-    if (await _store.hasRememberedAdmin()) {
-      emit(const AuthState(status: AuthStatus.adminAuthenticated));
-      return;
-    }
-    final user = await _store.currentUser();
-    if (user == null) {
-      emit(const AuthState(status: AuthStatus.guest));
-    } else {
-      emit(AuthState(status: AuthStatus.authenticated, user: user));
-    }
+    // Setiap pembukaan aplikasi diawali dengan Beranda pratinjau.
+    // Data akun lokal tetap disimpan, tetapi akses fitur hanya diberikan
+    // setelah pengguna melakukan login pada sesi ini.
+    emit(const AuthState(status: AuthStatus.guest));
   }
 
   Future<void> _onLogin(

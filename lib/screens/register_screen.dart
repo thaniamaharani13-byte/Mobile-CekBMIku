@@ -186,7 +186,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
             SnackBar(content: Text(state.message ?? 'Pendaftaran berhasil.')),
           );
           context.read<RegisterCubit>().reset();
-          context.go('/login');
+          final redirect = GoRouterState.of(context).uri.queryParameters['redirect'];
+          context.go(redirect == null
+              ? '/login'
+              : '/login?redirect=${Uri.encodeComponent(redirect)}');
         }
       },
       child: Scaffold(
@@ -258,7 +261,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                     autofillHints: const [AutofillHints.email],
                                     style: const TextStyle(fontSize: 13, color: _navy),
                                     decoration: _decoration(
-                                      hint: 'admin@cekbmiku.id',
+                                      hint: 'Masukkan email',
                                       icon: Icons.notifications_none_outlined,
                                     ),
                                     validator: (value) {
@@ -397,7 +400,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
                                 ),
                               ),
                               GestureDetector(
-                                onTap: () => context.go('/login'),
+                                onTap: () {
+                                  final redirect = GoRouterState.of(context)
+                                      .uri.queryParameters['redirect'];
+                                  context.go(redirect == null
+                                      ? '/login'
+                                      : '/login?redirect=${Uri.encodeComponent(redirect)}');
+                                },
                                 child: const Text(
                                   'Masuk',
                                   style: TextStyle(

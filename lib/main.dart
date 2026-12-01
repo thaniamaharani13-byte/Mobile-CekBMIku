@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -15,6 +14,8 @@ import 'cubits/profile/profile_cubit.dart';
 import 'cubits/register/register_cubit.dart';
 import 'router/app_router.dart';
 import 'services/local_store.dart';
+import 'screens/splash_screen.dart';
+import 'screens/onboarding_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -59,6 +60,8 @@ class _CekBmikuAppState extends State<CekBmikuApp>
   Timer? _restoreBarsTimer;
   bool _wasKeyboardVisible = false;
   late Future<void> _startup;
+  bool _splashFinished = false;
+  bool _onboardingFinished = false;
 
   @override
   void initState() {
@@ -124,80 +127,124 @@ class _CekBmikuAppState extends State<CekBmikuApp>
     super.dispose();
   }
 
+  /// Perpindahan Splash -> Pengenalan -> Aplikasi memakai fade, bukan
+  /// potongan langsung. Tahap lama tetap utuh (tidak ikut memudar) selama
+  /// tahap baru muncul di atasnya, sehingga tidak ada kilatan latar kosong.
+  Widget _animatedStage(Widget stage) {
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 420),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: const Threshold(0),
+      transitionBuilder: (child, animation) =>
+          FadeTransition(opacity: animation, child: child),
+      // Widget akar belum berada di bawah Directionality (baru disediakan oleh
+      // MaterialApp di bawahnya), jadi alignment harus non-direksional.
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        alignment: Alignment.topLeft,
+        fit: StackFit.expand,
+        children: <Widget>[
+          ...previousChildren,
+          if (currentChild != null) currentChild,
+        ],
+      ),
+      child: stage,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return FutureBuilder<void>(
       future: _startup,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return const MaterialApp(
-            debugShowCheckedModeBanner: false,
-            home: Scaffold(
-              backgroundColor: Colors.white,
-              body: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CircularProgressIndicator(color: Color(0xFF2962EF)),
-                    SizedBox(height: 16),
-                    Text('Menyiapkan CekBMIku...'),
-                  ],
-                ),
-              ),
-            ),
-          );
-        }
+      builder: (context, snapshot) => _animatedStage(_buildStage(snapshot)),
+    );
+  }
 
-        if (snapshot.hasError) {
-          return MaterialApp(
-            debugShowCheckedModeBanner: false,
-            home: Scaffold(
-              backgroundColor: Colors.white,
-              body: Center(
-                child: Padding(
-                  padding: const EdgeInsets.all(24),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.error_outline,
-                          size: 44, color: Color(0xFF2962EF)),
-                      const SizedBox(height: 16),
-                      const Text('CekBMIku belum dapat memuat data lokal.',
-                          textAlign: TextAlign.center),
-                      const SizedBox(height: 14),
-                      FilledButton(
-                        onPressed: () {
-                          setState(() => _startup = _initializeApp());
-                        },
-                        child: const Text('Coba Lagi'),
-                      ),
-                    ],
+  Widget _buildStage(AsyncSnapshot<void> snapshot) {
+    // Splash minimum 5,5 detik. Jika data lokal belum siap, logo
+    // terakhir tetap tampil agar tidak terjadi layar kosong.
+    if (!_splashFinished ||
+        snapshot.connectionState != ConnectionState.done) {
+      return MaterialApp(
+        key: const ValueKey('stage-splash'),
+        debugShowCheckedModeBanner: false,
+        home: SplashScreen(
+          onFinished: () {
+            if (!mounted || _splashFinished) return;
+            setState(() => _splashFinished = true);
+          },
+        ),
+      );
+    }
+
+    if (snapshot.hasError) {
+      return MaterialApp(
+        key: const ValueKey('stage-error'),
+        debugShowCheckedModeBanner: false,
+        home: Scaffold(
+          backgroundColor: Colors.white,
+          body: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.error_outline,
+                      size: 44, color: Color(0xFF2962EF)),
+                  const SizedBox(height: 16),
+                  const Text('CekBMIku belum dapat memuat data lokal.',
+                      textAlign: TextAlign.center),
+                  const SizedBox(height: 14),
+                  FilledButton(
+                    onPressed: () {
+                      setState(() => _startup = _initializeApp());
+                    },
+                    child: const Text('Coba Lagi'),
                   ),
-                ),
+                ],
               ),
             ),
-          );
-        }
-
-        debugPrint('CEKBMI STARTUP: membuka halaman aplikasi');
-        return MultiBlocProvider(
-          providers: [
-            BlocProvider.value(value: widget.authBloc),
-            BlocProvider(create: (_) => RegisterCubit(widget.store)),
-            BlocProvider(create: (_) => BmiBloc(widget.store)),
-            BlocProvider(create: (_) => ProfileCubit(widget.store)),
-            BlocProvider(create: (_) => ArticleCubit(widget.store)..load()),
-            BlocProvider(create: (_) => FeedbackCubit(widget.store)),
-            BlocProvider(create: (_) => AdminCubit(widget.store)),
-          ],
-          child: MaterialApp.router(
-            title: 'CekBMIku',
-            debugShowCheckedModeBanner: false,
-            theme: AppTheme.light,
-            routerConfig: widget.appRouter.router,
           ),
-        );
-      },
+        ),
+      );
+    }
+
+    // Tampilkan pengenalan fitur setelah splash. Setelah selesai,
+    // router membuka Beranda dengan pop-up sambutan pengunjung.
+    if (!_onboardingFinished) {
+      return MaterialApp(
+        key: const ValueKey('stage-onboarding'),
+        title: 'CekBMIku',
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light,
+        home: OnboardingScreen(
+          onFinished: () {
+            if (!mounted || _onboardingFinished) return;
+            setState(() => _onboardingFinished = true);
+          },
+        ),
+      );
+    }
+
+    debugPrint('CEKBMI STARTUP: membuka halaman aplikasi');
+    return KeyedSubtree(
+      key: const ValueKey('stage-app'),
+      child: MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: widget.authBloc),
+          BlocProvider(create: (_) => RegisterCubit(widget.store)),
+          BlocProvider(create: (_) => BmiBloc(widget.store)),
+          BlocProvider(create: (_) => ProfileCubit(widget.store)),
+          BlocProvider(create: (_) => ArticleCubit(widget.store)..load()),
+          BlocProvider(create: (_) => FeedbackCubit(widget.store)),
+          BlocProvider(create: (_) => AdminCubit(widget.store)),
+        ],
+        child: MaterialApp.router(
+          title: 'CekBMIku',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.light,
+          routerConfig: widget.appRouter.router,
+        ),
+      ),
     );
   }
 }

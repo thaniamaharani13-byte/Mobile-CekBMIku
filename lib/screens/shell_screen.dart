@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../blocs/auth/auth_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 /// Kerangka halaman sesudah login.
@@ -23,7 +26,26 @@ class ShellScreen extends StatelessWidget {
 
   void _select(BuildContext context, int index) {
     const routes = ['/home', '/calculator', '/history', '/target', '/profile'];
-    context.go(routes[index]);
+    final destination = routes[index];
+    if (index == 0) {
+      context.go('/home');
+      return;
+    }
+    _openProtected(context, destination, replace: true);
+  }
+
+  void _openProtected(BuildContext context, String destination,
+      {bool replace = false}) {
+    final auth = context.read<AuthBloc>().state;
+    if (!auth.isAuthenticated && !auth.isAdmin) {
+      context.push('/login?redirect=${Uri.encodeComponent(destination)}');
+      return;
+    }
+    if (replace) {
+      context.go(destination);
+    } else {
+      context.push(destination);
+    }
   }
 
   @override
@@ -77,7 +99,7 @@ class ShellScreen extends StatelessWidget {
         actions: (isHome || location == '/profile') ? [
           IconButton(
             tooltip: 'Notifikasi',
-            onPressed: () => context.push('/notifications'),
+            onPressed: () => _openProtected(context, '/notifications'),
             icon: const Icon(
               Icons.notifications_none_outlined,
               color: blue,
@@ -128,7 +150,9 @@ class ShellScreen extends StatelessWidget {
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Container(
+                                    AnimatedContainer(
+                                      duration: const Duration(milliseconds: 220),
+                                      curve: Curves.easeOut,
                                       width: compact ? 40 : 46,
                                       height: 30,
                                       alignment: Alignment.center,

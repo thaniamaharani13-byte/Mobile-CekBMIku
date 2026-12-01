@@ -6,9 +6,9 @@ import '../blocs/auth/auth_bloc.dart';
 import '../blocs/bmi/bmi_bloc.dart';
 import '../cubits/profile/profile_cubit.dart';
 import '../core/broca_calculator.dart';
-import '../data/app_content.dart';
 import '../data/editorial_articles.dart';
 import '../models/models.dart';
+import '../widgets/feature_guide_host.dart';
 
 /// Kalkulator BMI dengan hasil langsung di halaman (bukan pindah ke route lain).
 /// Navbar tetap berada di ShellScreen ketika halaman ini digulir.
@@ -30,6 +30,9 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
   final _weight = TextEditingController();
   String _gender = 'L';
   BmiResult? _currentResult;
+  final _guideGender = GlobalKey();
+  final _guideMeasurements = GlobalKey();
+  final _guideCalculate = GlobalKey();
 
   @override
   void initState() {
@@ -88,7 +91,7 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
       style: const TextStyle(color: _navy, fontSize: 15, fontWeight: FontWeight.w600),
       decoration: InputDecoration(
         hintText: example,
-        hintStyle: const TextStyle(color: _navy, fontWeight: FontWeight.w600, fontSize: 15),
+        hintStyle: const TextStyle(color: Color(0xFF9AA9BF), fontWeight: FontWeight.w500, fontSize: 15),
         suffixText: unit,
         suffixStyle: const TextStyle(color: _muted, fontSize: 13),
         contentPadding: const EdgeInsets.symmetric(horizontal: 15, vertical: 15),
@@ -183,9 +186,6 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
           style: const TextStyle(color: _muted, fontSize: 10.5)),
         Text('BMI: ${_decimal(item.bmi)}  ·  Kategori: ${_categoryText(item.category)}',
           style: const TextStyle(color: _muted, fontSize: 10.5)),
-        const SizedBox(height: 7),
-        const Text('Nilai BMI memakai tinggi dan berat. Pilihan Pria/Wanita mengubah estimasi Broca di bawah.',
-          style: TextStyle(color: _muted, fontSize: 10.5, height: 1.4)),
       ]),
     );
   }
@@ -211,7 +211,7 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
             Text('Estimasi Berat Badan Ideal',
                 style: TextStyle(color: _navy, fontSize: 14, fontWeight: FontWeight.w800)),
             SizedBox(height: 9),
-            Text('Rumus Broca tidak ditampilkan untuk tinggi badan 100 cm atau kurang. Hasil BMI tetap tersedia.',
+            Text('Estimasi berat badan ideal tidak tersedia untuk tinggi badan 100 cm atau kurang. Hasil BMI tetap tersedia.',
                 style: TextStyle(color: _muted, fontSize: 11, height: 1.5)),
           ],
         ),
@@ -303,70 +303,127 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
     ]));
   }
 
-  Widget _tips(BmiResult item) {
-    // Isi rekomendasi mengikuti kategori hasil perhitungan, bukan satu contoh statis.
-    final food = foodSuggestion(item.category);
-    final vitamins = vitaminSuggestion(item.category);
-    final articles = [editorialArticles[3], editorialArticles[1], editorialArticles[6]];
-    return _card(color: _pale, child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('Rekomendasi untukmu', style: TextStyle(color: _navy, fontSize: 14, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 10),
+  // Konten tambahan hanya muncul setelah pengguna memiliki hasil BMI.
+  // Kotak Makanan dan Vitamin sengaja belum berisi saran, sesuai desain.
+  Widget _tips() {
+    final foodArticle = editorialArticles[3];
+    final activityArticle = editorialArticles[1];
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      const Text('Rekomendasi untukmu',
+          style: TextStyle(color: _navy, fontSize: 16, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 12),
       LayoutBuilder(builder: (context, constraints) {
-        final narrow = constraints.maxWidth < 325;
-        final first = _advice(Icons.restaurant_outlined, 'Saran makanan', food);
-        final second = _advice(Icons.medication_outlined, 'Saran vitamin', vitamins);
-        return narrow
-          ? Column(children: [first, const SizedBox(height: 8), second])
-          : Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: first), const SizedBox(width: 8), Expanded(child: second)]);
+        final food = _emptyAdvice(Icons.restaurant_outlined, 'Makanan');
+        final vitamin = _emptyAdvice(Icons.medication_outlined, 'Vitamin');
+        if (constraints.maxWidth < 260) {
+          return Column(children: [food, const SizedBox(height: 10), vitamin]);
+        }
+        return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(child: food),
+          const SizedBox(width: 10),
+          Expanded(child: vitamin),
+        ]);
       }),
+      const SizedBox(height: 23),
+      const Divider(color: _border, height: 1),
+      const SizedBox(height: 19),
+      _sectionTitle('Artikel Kesehatan', Icons.menu_book_outlined),
       const SizedBox(height: 13),
-      const Text('Artikel untuk dibaca', style: TextStyle(color: _navy, fontSize: 13, fontWeight: FontWeight.w800)),
-      const SizedBox(height: 10),
-      ...articles.map((entry) => Padding(
-        padding: const EdgeInsets.only(bottom: 9),
-        child: Material(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(13),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(13),
-            onTap: () => context.push('/articles/${entry.article.id}', extra: entry.article),
-            child: Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(border: Border.all(color: _border), borderRadius: BorderRadius.circular(13)),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Row(children: [
-                  const Icon(Icons.menu_book_outlined, color: _blue, size: 20),
-                  const SizedBox(width: 9),
-                  Expanded(child: Text(entry.article.title,
-                    style: const TextStyle(color: _navy, fontWeight: FontWeight.w700, fontSize: 12))),
-                  const Icon(Icons.chevron_right, color: _blue, size: 18),
-                ]),
-                const SizedBox(height: 4),
-                Text('Artikel · ${entry.readTime}', style: const TextStyle(color: _muted, fontSize: 10)),
-                const SizedBox(height: 6),
-                Text(entry.article.description, maxLines: 2, overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: _muted, fontSize: 10.5, height: 1.5)),
-              ]),
-            ),
-          ),
+      _listLink(
+        title: foodArticle.article.title,
+        subtitle: 'Ketuk untuk melihat detail artikel',
+        onTap: () => context.push(
+          '/articles/${foodArticle.article.id}',
+          extra: foodArticle.article,
         ),
-      )),
-      TextButton(onPressed: () => context.push('/recommendations'),
-        child: const Text('Lihat semua rekomendasi', style: TextStyle(color: _blue, fontWeight: FontWeight.w700))),
-    ]));
+      ),
+      const SizedBox(height: 10),
+      _listLink(
+        title: activityArticle.article.title,
+        subtitle: 'Ketuk untuk melihat detail artikel',
+        onTap: () => context.push(
+          '/articles/${activityArticle.article.id}',
+          extra: activityArticle.article,
+        ),
+      ),
+      const SizedBox(height: 22),
+      const Divider(color: _border, height: 1),
+      const SizedBox(height: 19),
+      _sectionTitle('Rekomendasi Gaya Hidup', Icons.favorite_border),
+      const SizedBox(height: 13),
+      _listLink(
+        title: 'Perbanyak Konsumsi Sayuran',
+        subtitle: 'Ketuk untuk melihat rekomendasi makanan sehat',
+        onTap: () => context.push('/recommendations?tab=0'),
+      ),
+      const SizedBox(height: 10),
+      _listLink(
+        title: 'Rutin Beraktivitas Fisik',
+        subtitle: 'Ketuk untuk melihat rekomendasi aktivitas fisik',
+        onTap: () => context.push('/recommendations?tab=1'),
+      ),
+    ]);
   }
 
-  Widget _advice(IconData icon, String title, String message) => Container(
-    padding: const EdgeInsets.all(11),
-    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14), border: Border.all(color: _border)),
+  Widget _emptyAdvice(IconData icon, String title) => Container(
+    width: double.infinity,
+    constraints: const BoxConstraints(minHeight: 102),
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      border: Border.all(color: _border),
+      borderRadius: BorderRadius.circular(16),
+    ),
     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Icon(icon, color: _blue, size: 22),
-      const SizedBox(height: 7),
-      Text(title, style: const TextStyle(color: _navy, fontWeight: FontWeight.w800, fontSize: 12)),
-      const SizedBox(height: 9),
-      Text(message, style: const TextStyle(color: _muted, fontSize: 10.5, height: 1.5)),
+      Row(children: [
+        Icon(icon, color: _blue, size: 20),
+        const SizedBox(width: 8),
+        Expanded(child: Text(title,
+            style: const TextStyle(color: _navy, fontWeight: FontWeight.w800, fontSize: 12.5))),
+      ]),
+      const SizedBox(height: 38),
     ]),
+  );
+
+  Widget _sectionTitle(String title, IconData icon) => Row(children: [
+    Expanded(child: Text(title,
+        style: const TextStyle(color: _navy, fontSize: 15, fontWeight: FontWeight.w800))),
+    Icon(icon, color: _blue, size: 20),
+  ]);
+
+  Widget _listLink({
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) => Material(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(15),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(15),
+      onTap: onTap,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 15),
+        decoration: BoxDecoration(
+          border: Border.all(color: _border),
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Row(children: [
+          Expanded(child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: const TextStyle(
+                  color: _navy, fontWeight: FontWeight.w800, fontSize: 12.2)),
+              const SizedBox(height: 7),
+              Text(subtitle, style: const TextStyle(color: _muted, fontSize: 10.5)),
+            ],
+          )),
+          const SizedBox(width: 8),
+          const Icon(Icons.chevron_right_rounded, color: _blue, size: 20),
+        ]),
+      ),
+    ),
   );
 
   @override
@@ -403,7 +460,21 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
             (parsedWeight == null ||
                 (parsedWeight - lastResult.weightKg).abs() > 0.001);
         final result = heightEdited || weightEdited ? null : lastResult;
-        return Align(
+        return FeatureGuideHost(
+          featureId: 'calculator',
+          email: email,
+          steps: [
+            FeatureGuideStep(target: _guideGender,
+              title: 'Pilih jenis kelamin',
+              description: 'Pilih Pria atau Wanita untuk menyesuaikan estimasi berat badan ideal.'),
+            FeatureGuideStep(target: _guideMeasurements,
+              title: 'Isi tinggi dan berat badan',
+              description: 'Masukkan tinggi badan dalam sentimeter (cm) dan berat badan dalam kilogram (kg). Gunakan data tubuh terbarumu.'),
+            FeatureGuideStep(target: _guideCalculate,
+              title: 'Ketahui BMI-mu',
+              description: 'Setelah semua data terisi, ketuk Hitung BMI untuk melihat nilai indeks massa tubuh dan kategori hasilmu.'),
+          ],
+          child: Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 630),
@@ -415,12 +486,15 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
                 const Text('Kalkulator BMI', style: TextStyle(color: _navy, fontSize: 25, fontWeight: FontWeight.w800)),
                 const SizedBox(height: 21),
                 _fieldLabel('Jenis Kelamin'),
-                Row(children: [
+                KeyedSubtree(key: _guideGender, child: Row(children: [
                   Expanded(child: _genderButton('L', 'Pria')),
                   const SizedBox(width: 10),
                   Expanded(child: _genderButton('P', 'Wanita')),
-                ]),
+                ])),
                 const SizedBox(height: 17),
+                KeyedSubtree(key: _guideMeasurements, child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
                 _fieldLabel('Tinggi Badan (cm)'),
                 _input(_height, 'Contoh: 170', 'cm'),
                 const SizedBox(height: 6),
@@ -430,8 +504,10 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
                 _input(_weight, 'Contoh: 65', 'kg'),
                 const SizedBox(height: 6),
                 const Text('Masukkan berat badan antara 10 - 300 kg', style: TextStyle(color: _muted, fontSize: 10.5)),
+                  ],
+                )),
                 const SizedBox(height: 20),
-                SizedBox(
+                KeyedSubtree(key: _guideCalculate, child: SizedBox(
                   height: 49,
                   child: FilledButton(
                     onPressed: state.status == BmiStatus.loading ? null : _calculate,
@@ -439,7 +515,7 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
                     child: Text(state.status == BmiStatus.loading ? 'Menghitung...' : 'Hitung BMI',
                       style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
                   ),
-                ),
+                )),
                 if (result != null) ...[
                   const SizedBox(height: 20),
                   _resultCard(result),
@@ -455,7 +531,7 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
                 _reference(),
                 if (result != null) ...[
                   const SizedBox(height: 18),
-                  _tips(result),
+                  _tips(),
                 ],
                 const SizedBox(height: 12),
                 const Text('BMI adalah indikator awal untuk orang dewasa, bukan diagnosis medis. Konsultasikan hasil dengan tenaga kesehatan jika diperlukan.',
@@ -463,7 +539,7 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
               ],
             ),
           ),
-        );
+        ));
       },
     );
   }

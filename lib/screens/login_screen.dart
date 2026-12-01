@@ -23,6 +23,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _password = TextEditingController();
   bool _hidePassword = true;
   bool _rememberMe = false;
+  bool _loginRequested = false;
 
   @override
   void dispose() {
@@ -33,6 +34,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   void _submit() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
+    _loginRequested = true;
     FocusScope.of(context).unfocus();
     context.read<AuthBloc>().add(
           AuthLoginSubmitted(
@@ -91,11 +93,42 @@ class _LoginScreenState extends State<LoginScreen> {
     return BlocListener<AuthBloc, AuthState>(
       listenWhen: (previous, current) =>
           previous.status != current.status &&
-          current.status == AuthStatus.failure,
-      listener: (context, state) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(state.message ?? 'Login gagal.')),
-        );
+          (current.status == AuthStatus.failure ||
+              current.status == AuthStatus.authenticated ||
+              current.status == AuthStatus.adminAuthenticated),
+      listener: (context, state) async {
+        if (state.status == AuthStatus.failure) {
+          _loginRequested = false;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(state.message ?? 'Login gagal.')),
+          );
+          return;
+        }
+
+        // Abaikan sesi lama yang dipulihkan otomatis saat startup.
+        // Perpindahan halaman hanya terjadi setelah pengguna menekan Masuk.
+        if (!_loginRequested) return;
+        _loginRequested = false;
+
+        if (state.isAdmin) {
+          context.go('/admin');
+        } else if (state.isAuthenticated) {
+          // Tetap dukung tujuan awal dari tautan halaman yang butuh login.
+          final requested =
+              GoRouterState.of(context).uri.queryParameters['redirect'];
+          final safeDestination = requested != null &&
+              requested.startsWith('/') &&
+              !requested.startsWith('//') &&
+              requested != '/login' &&
+              !requested.startsWith('/login?') &&
+              requested != '/register' &&
+              !requested.startsWith('/register?') &&
+              !requested.startsWith('/admin');
+          // Panduan sudah ditampilkan di Beranda tamu sesudah Mulai
+          // Menjelajah. Login hanya membuka fitur yang diminta pengguna.
+          if (!mounted) return;
+          context.go(safeDestination ? requested! : '/home');
+        }
       },
       child: Scaffold(
         backgroundColor: Colors.white,
@@ -152,7 +185,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                   textInputAction: TextInputAction.next,
                                   autofillHints: const [AutofillHints.username],
                                   decoration: _fieldDecoration(
-                                    hint: 'admin@cekbmiku.id',
+                                    hint: 'Masukkan email',
                                     icon: Icons.notifications_none_outlined,
                                   ),
                                   validator: (value) =>
@@ -290,7 +323,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                               ),
                               GestureDetector(
-                                onTap: () => context.push('/register'),
+                                onTap: () {
+                                  final redirect = GoRouterState.of(context)
+                                      .uri.queryParameters['redirect'];
+                                  context.push(redirect == null
+                                      ? '/register'
+                                      : '/register?redirect=${Uri.encodeComponent(redirect)}');
+                                },
                                 child: const Text(
                                   'Daftar',
                                   style: TextStyle(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_theme.dart';
 import '../cubits/article/article_cubit.dart';
@@ -36,10 +37,13 @@ class ArticleDetailScreen extends StatelessWidget {
           return const ArticleNotFoundScreen();
         }
 
-        final isFavorite = state.isFavorite(article.id);
-
         return Scaffold(
-          appBar: AppBar(title: const Text('Detail Artikel')),
+          backgroundColor: const Color(0xFFF7F9FE),
+          appBar: AppBar(
+            backgroundColor: const Color(0xFFF7F9FE),
+            surfaceTintColor: Colors.transparent,
+            title: const Text('Detail Artikel'),
+          ),
           body: PageWidth(
             maxWidth: 760,
             child: ListView(
@@ -63,7 +67,7 @@ class ArticleDetailScreen extends StatelessWidget {
                       ),
                 ),
                 const SizedBox(height: 8),
-                Chip(label: Text(article.category)),
+                Center(child: Chip(label: Text(article.category))),
                 const SizedBox(height: 14),
                 Text(
                   article.description,
@@ -71,24 +75,53 @@ class ArticleDetailScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 28),
                 FilledButton.icon(
-                  onPressed: () => context.pop(!isFavorite),
-                  icon: Icon(
-                    isFavorite
-                        ? Icons.heart_broken_outlined
-                        : Icons.favorite_outline,
-                  ),
-                  label: Text(
-                    isFavorite
-                        ? 'Hapus Favorit & Kembali'
-                        : 'Tandai Favorit & Kembali',
+                  onPressed: () => _openArticleWebsite(context, article),
+                  icon: const Icon(Icons.open_in_new, size: 18),
+                  label: const Text('Baca Selengkapnya'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2D2F45),
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(48),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(13)),
                   ),
                 ),
+                const SizedBox(height: 10),
+                const Text('Membuka bacaan terkait di situs resmi Kementerian Kesehatan.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Color(0xFF788BAB), fontSize: 11)),
               ],
             ),
           ),
         );
       },
     );
+  }
+
+  Future<void> _openArticleWebsite(BuildContext context, ArticleItem article) async {
+    final url = articleWebsiteLinks[article.id];
+    if (url == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Tautan artikel belum tersedia.')),
+      );
+      return;
+    }
+    try {
+      final opened = await launchUrl(
+        Uri.parse(url), mode: LaunchMode.externalApplication,
+      );
+      if (!opened && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Tidak dapat membuka artikel. Periksa aplikasi browser.')),
+        );
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Gagal membuka artikel. Periksa browser dan koneksi internet.')),
+        );
+      }
+    }
   }
 
   ArticleItem? _findArticle(List<ArticleItem> articles, String id) {

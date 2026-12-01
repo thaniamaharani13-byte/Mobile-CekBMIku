@@ -107,3 +107,26 @@ const editorialArticles = <EditorialEntry>[
     published: '7 Jan 2026', readTime: '5 menit baca',
   ),
 ];
+
+/// Sumber bacaan terkait untuk artikel prototipe. Judul ringkasan dalam
+/// aplikasi bukan judul resmi halaman sumber. Semua URL menuju situs
+/// Ayo Sehat Kementerian Kesehatan RI, bukan tautan buatan.
+const articleWebsiteLinks = <String, String>{
+  'editorial-01': 'https://ayosehat.kemkes.go.id/tiga-langkah-mudah-untuk-mewujudkan-berat-badan-yang-ideal',
+  'editorial-02': 'https://ayosehat.kemkes.go.id/aktivitas-fisik-dan-manfaatnya',
+  'editorial-03': 'https://ayosehat.kemkes.go.id/list-perangkat-ajar/cara-mengukur-indeks-massa-tubuh-imt',
+  'editorial-04': 'https://ayosehat.kemkes.go.id/isi-piringku-pedoman-makan-kekinian-orang-indonesia',
+  'editorial-05': 'https://ayosehat.kemkes.go.id/manfaat-jalan-kaki-untuk-jantung',
+  'editorial-06': 'https://ayosehat.kemkes.go.id/flyer-manfaat-minum-air-putih',
+  'editorial-07': 'https://ayosehat.kemkes.go.id/tidur-cukup-untuk-kesehatan',
+  'editorial-08': 'https://ayosehat.kemkes.go.id/you-are-what-you-eat',
+  'editorial-09': 'https://ayosehat.kemkes.go.id/peregangan-sederhana-untuk-mengurangi-pegal-akibat-duduk-terlalu-lama',
+  'editorial-10': 'https://ayosehat.kemkes.go.id/5-langkah-efektif-untuk-menjaga-berat-badan',
+  'editorial-11': 'https://ayosehat.kemkes.go.id/isi-piringku-kebutuhan-gizi-harian-seimbang',
+  'editorial-12': 'https://ayosehat.kemkes.go.id/catat-3-kebiasaan-penting-bagi-gen-z-yang-membantu-tetap-sehat',
+  'a1': 'https://ayosehat.kemkes.go.id/isi-piringku-kebutuhan-gizi-harian-seimbang',
+  'a2': 'https://ayosehat.kemkes.go.id/tiga-langkah-mudah-untuk-mewujudkan-berat-badan-yang-ideal',
+  'a3': 'https://ayosehat.kemkes.go.id/5-langkah-efektif-untuk-menjaga-berat-badan',
+  'a4': 'https://ayosehat.kemkes.go.id/5-langkah-efektif-untuk-menjaga-berat-badan',
+  'a5': 'https://ayosehat.kemkes.go.id/aktivitas-fisik-dan-manfaatnya',
+};

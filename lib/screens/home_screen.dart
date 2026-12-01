@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -7,12 +9,22 @@ import '../cubits/article/article_cubit.dart';
 import '../data/editorial_articles.dart';
 import '../cubits/profile/profile_cubit.dart';
 import '../models/models.dart';
+import '../router/app_transitions.dart';
 import '../services/goal_store.dart';
+import '../widgets/welcome_bottom_sheet.dart';
+import '../widgets/home_feature_tour.dart';
 
-/// Beranda baru berdasarkan desain CekBMIku.
-/// Data BMI selalu diambil dari riwayat pengguna yang sedang login.
+/// Beranda CekBMIku, bisa dilihat oleh pengunjung tanpa data pribadi.
+/// Setelah onboarding, pop-up sambutan tampil satu kali.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({
+    super.key,
+    this.showWelcome = false,
+    this.showTour = false,
+  });
+
+  final bool showWelcome;
+  final bool showTour;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -26,28 +38,158 @@ class _HomeScreenState extends State<HomeScreen> {
   static const _wash = Color(0xFFEDF3FF);
 
   final _goalStore = GoalStore();
-  double? _goal;
   BmiGoal? _targetRecord;
+  final _ctaTourKey = GlobalKey();
+  final _quickTourKey = GlobalKey();
+  final _progressTourKey = GlobalKey();
+  final _articlesTourKey = GlobalKey();
+  OverlayEntry? _tourEntry;
+  bool _tourStarted = false;
+  String? _activeUserEmail;
 
   @override
   void initState() {
     super.initState();
-    final email = context.read<AuthBloc>().state.user?.email;
+    final auth = context.read<AuthBloc>().state;
+    final email = auth.isAuthenticated ? auth.user?.email : null;
+    _activeUserEmail = email;
     if (email != null) {
       context.read<ProfileCubit>().load(email);
       _readGoal(email);
     }
+    GoalStore.targetChanges.addListener(_onTargetChanged);
+    _showRequestedIntro();
+  }
+
+  void _onTargetChanged() {
+    if (!mounted) return;
+    final auth = context.read<AuthBloc>().state;
+    final email = auth.isAuthenticated ? auth.user?.email : null;
+    if (email != null) unawaited(_readGoal(email));
+  }
+
+  @override
+  void didUpdateWidget(covariant HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // GoRouter dapat memakai ulang State saat query parameter berubah.
+    if ((!oldWidget.showWelcome && widget.showWelcome) ||
+        (!oldWidget.showTour && widget.showTour)) {
+      _showRequestedIntro();
+    }
+  }
+
+  void _showRequestedIntro() {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      // Beri waktu fade pembuka dan transisi halaman selesai lebih dulu,
+      // supaya pop-up tidak berebut frame dengan pembangunan Beranda.
+      await waitForRouteTransition(context);
+      if (!mounted) return;
+      if (widget.showWelcome) {
+        await Future<void>.delayed(const Duration(milliseconds: 420));
+        if (!mounted) return;
+        unawaited(_showWelcomePopup());
+      } else if (widget.showTour) {
+        _startHomeTour();
+      }
+    });
+  }
+
+  Future<void> _showWelcomePopup() async {
+    if (!mounted) return;
+    // Onboarding selesai -> Beranda tamu -> popup Mulai Menjelajah.
+    // Panduan BERANDA tampil segera setelah popup ditutup, TANPA login.
+    await showModalBottomSheet<void>(
+      context: context,
+      useRootNavigator: true,
+      isDismissible: false,
+      enableDrag: false,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      barrierColor: const Color(0xAA142442),
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.fromLTRB(
+          14, 0, 14, MediaQuery.viewPaddingOf(sheetContext).bottom + 22,
+        ),
+        child: Center(
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 470),
+            child: WelcomeBottomSheet(
+              onExplore: () => Navigator.of(sheetContext).pop(),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted) return;
+    // Setelah modal selesai menghilang, Overlay menyorot UI beranda tamu.
+    await Future<void>.delayed(const Duration(milliseconds: 180));
+    if (mounted) _startHomeTour();
+  }
+
+  void _startHomeTour() {
+    if (!mounted || _tourStarted) return;
+    _tourStarted = true;
+    late final OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => HomeFeatureTour(
+        targets: [
+          _ctaTourKey,
+          _quickTourKey,
+          _progressTourKey,
+          _articlesTourKey,
+        ],
+        onFinished: _finishHomeTour,
+      ),
+    );
+    _tourEntry = entry;
+    Overlay.of(context, rootOverlay: true).insert(entry);
+  }
+
+  void _finishHomeTour() {
+    _tourEntry?.remove();
+    _tourEntry?.dispose();
+    _tourEntry = null;
+    _tourStarted = false;
+    // Hapus parameter welcome agar popup/panduan tidak muncul lagi saat
+    // pengguna menavigasi kembali ke Beranda pada sesi yang sama.
+    if (mounted) context.go('/home');
+  }
+
+  @override
+  void dispose() {
+    GoalStore.targetChanges.removeListener(_onTargetChanged);
+    _tourEntry?.remove();
+    _tourEntry?.dispose();
+    super.dispose();
+  }
+
+  /// Satu pintu untuk seluruh fitur. Pengunjung hanya boleh melihat Beranda;
+  /// jika belum masuk, buka Login terlebih dahulu sambil menyimpan tujuannya.
+  void _openFeature(String destination) {
+    final auth = context.read<AuthBloc>().state;
+    if (!auth.isAuthenticated && !auth.isAdmin) {
+      context.push('/login?redirect=${Uri.encodeComponent(destination)}');
+      return;
+    }
+    context.push(destination);
   }
 
   Future<void> _readGoal(String email) async {
     final goal = await _goalStore.getTarget(email);
-    if (mounted) setState(() {
-      _targetRecord = goal;
-      _goal = goal?.targetBmi;
-    });
+    if (mounted && context.read<AuthBloc>().state.user?.email == email) {
+      setState(() => _targetRecord = goal);
+    }
   }
 
   Future<void> _openTarget() async {
+    final auth = context.read<AuthBloc>().state;
+    if (!auth.isAuthenticated && !auth.isAdmin) {
+      _openFeature('/target');
+      return;
+    }
     await context.push('/target');
     if (!mounted) return;
     final email = context.read<AuthBloc>().state.user?.email;
@@ -107,7 +249,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _latest(BmiResult? latest) {
     return InkWell(
       borderRadius: BorderRadius.circular(19),
-      onTap: () => context.push('/history'),
+      onTap: () => _openFeature('/history'),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 19),
         decoration: BoxDecoration(color: _wash, borderRadius: BorderRadius.circular(19)),
@@ -161,7 +303,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Container(
       decoration: BoxDecoration(border: Border.all(color: _border), borderRadius: BorderRadius.circular(15)),
       child: InkWell(
-        onTap: () => context.push('/calculator'),
+        onTap: () => _openFeature('/calculator'),
         borderRadius: BorderRadius.circular(15),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 14),
@@ -193,11 +335,11 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _progress(List<BmiResult> history) {
-    final fraction = GoalStore.progressForTarget(history, _targetRecord);
+  Widget _progress(List<BmiResult> history, BmiGoal? targetRecord) {
+    final fraction = GoalStore.progressForTarget(history, targetRecord);
     final percent = (fraction * 100).round();
     return InkWell(
-      onTap: () => context.push('/progress'),
+      onTap: () => _openFeature('/progress'),
       borderRadius: BorderRadius.circular(16),
       child: Container(
         decoration: BoxDecoration(border: Border.all(color: _border), borderRadius: BorderRadius.circular(16)),
@@ -228,10 +370,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   const SizedBox(height: 11),
                   Text(
-                    _targetRecord == null ? 'Tetapkan target untuk memulai progresmu.'
-                      : GoalStore.baselineForTarget(history, _targetRecord) == null || !GoalStore.recordsInPeriod(history, _targetRecord!).any((r) => r.createdAt.isAfter(_targetRecord!.startDate))
-                        ? 'Lakukan pemeriksaan berikutnya untuk melihat progres.'
-                      : 'Target ${_targetRecord!.kind == GoalKind.weight ? 'berat' : 'BMI'} ${_decimal(_targetRecord!.value)} · pantau progresmu.',
+                    targetRecord == null ? 'Tetapkan target untuk memulai progresmu.'
+                      : GoalStore.recordsSinceTarget(history, targetRecord).isEmpty
+                        ? 'Cek BMI setelah menyimpan target untuk mulai melacak progres.'
+                      : 'Target ${targetRecord.kind == GoalKind.weight ? 'berat' : 'BMI'} ${_decimal(targetRecord.value)} · progres ${(fraction * 100).round()}%.',
                     style: const TextStyle(color: _muted, fontSize: 10.5, height: 1.4),
                   ),
                 ],
@@ -244,48 +386,133 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _openArticle(ArticleItem article) async {
-    final favorite = await context.push<bool>('/articles/${article.id}', extra: article);
+    final destination = '/articles/${article.id}';
+    if (!context.read<AuthBloc>().state.isAuthenticated &&
+        !context.read<AuthBloc>().state.isAdmin) {
+      _openFeature(destination);
+      return;
+    }
+    final favorite = await context.push<bool>(destination, extra: article);
     if (favorite != null && mounted) {
       await context.read<ArticleCubit>().setFavorite(article.id, favorite);
     }
   }
 
+  // Artikel terbaru dari katalog lokal: tata letak sesuai referensi beranda.
   Widget _articles(ArticleState state) {
-    final first = editorialArticles[0].article;
+    final featured = editorialArticles[0];
+    final secondary = editorialArticles[1];
+    final first = featured.article;
+    final second = secondary.article;
+
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        InkWell(
+        Material(
+          color: Colors.white,
           borderRadius: BorderRadius.circular(15),
-          onTap: () => _openArticle(first),
-          child: Container(
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(border: Border.all(color: _border), borderRadius: BorderRadius.circular(15)),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Image.asset(first.image, height: 119, fit: BoxFit.cover),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(13, 13, 13, 14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          _tag('Nutrisi'),
-                          const Text('12 Jan 2026 · 4 menit baca', style: TextStyle(color: _muted, fontSize: 10)),
-                        ],
-                      ),
-                      const SizedBox(height: 7),
-                      Text(first.title, maxLines: 2, overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: _ink, fontWeight: FontWeight.w800, fontSize: 13)),
-                      const SizedBox(height: 6),
-                      Text(first.description, maxLines: 2, overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(color: _muted, height: 1.4, fontSize: 10.5)),
-                    ],
+          child: InkWell(
+            borderRadius: BorderRadius.circular(15),
+            onTap: () => _openArticle(first),
+            child: Container(
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                border: Border.all(color: _border),
+                borderRadius: BorderRadius.circular(15),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Image.asset(
+                    first.image,
+                    height: 119,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) =>
+                        const SizedBox(
+                          height: 119,
+                          child: Center(child: Icon(Icons.image_outlined, color: _blue)),
+                        ),
                   ),
-                ),
-              ],
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(13, 13, 13, 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            _tag(first.category),
+                            Text(featured.readTime,
+                              style: const TextStyle(color: _muted, fontSize: 10)),
+                          ],
+                        ),
+                        const SizedBox(height: 7),
+                        Text(first.title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: _ink, fontWeight: FontWeight.w800, fontSize: 13)),
+                        const SizedBox(height: 6),
+                        Text(first.description, maxLines: 2, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: _muted, height: 1.4, fontSize: 10.5)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(15),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(15),
+            onTap: () => _openArticle(second),
+            child: Container(
+              decoration: BoxDecoration(
+                border: Border.all(color: _border),
+                borderRadius: BorderRadius.circular(15),
+              ),
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: Image.asset(
+                      second.image,
+                      width: 70,
+                      height: 72,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) =>
+                        Container(width: 70, height: 72, color: _wash,
+                          child: const Icon(Icons.image_outlined, color: _blue)),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(children: [
+                          _tag(second.category),
+                          const SizedBox(width: 6),
+                          Flexible(child: Text(secondary.readTime,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: _muted, fontSize: 9.5))),
+                        ]),
+                        const SizedBox(height: 5),
+                        Text(second.title,
+                          maxLines: 2, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: _ink, fontSize: 12.3,
+                            height: 1.25, fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        Text(second.description,
+                          maxLines: 2, overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: _muted, height: 1.35, fontSize: 10)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -303,28 +530,104 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final profile = context.watch<ProfileCubit>().state;
     final articles = context.watch<ArticleCubit>().state;
-    final history = [...profile.history]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final auth = context.watch<AuthBloc>().state;
+    final guest = !auth.isAuthenticated && !auth.isAdmin;
+    // HomeScreen bisa bertahan saat pengguna berpindah ke Login. Pastikan
+    // data pribadi baru dimuat sesudah login berhasil, bukan saat guest.
+    final loggedInEmail = auth.isAuthenticated ? auth.user?.email : null;
+    if (_activeUserEmail != loggedInEmail) {
+      _activeUserEmail = loggedInEmail;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        setState(() => _targetRecord = null);
+        if (loggedInEmail != null) {
+          context.read<ProfileCubit>().load(loggedInEmail);
+          unawaited(_readGoal(loggedInEmail));
+        }
+      });
+    }
+    final history = guest ? <BmiResult>[] : ([
+      ...profile.history.where((item) => item.userEmail == loggedInEmail),
+    ]..sort((a, b) => b.createdAt.compareTo(a.createdAt)));
     final latest = history.isNotEmpty ? history.first : null;
+    final displayedGoal = guest ? null : _targetRecord;
 
     return Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 630),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(24, 15, 24, 28),
+          padding: const EdgeInsets.fromLTRB(24, 12, 24, 36),
           children: [
             const Text('Halo, Sobat Sehat!', style: TextStyle(color: _muted, fontSize: 13)),
             const SizedBox(height: 5),
             const Text('Langkah kecil, lebih sehat.',
               style: TextStyle(color: _ink, fontSize: 23, fontWeight: FontWeight.w800, height: 1.15)),
-            const SizedBox(height: 21),
-            _latest(latest),
-            const SizedBox(height: 19),
-            _callToAction(),
-            const SizedBox(height: 20),
+            const SizedBox(height: 10),
+            if (guest) ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  color: const Color(0xFFF1F5FF),
+                  border: Border.all(color: _border),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Masuk atau daftar untuk menyimpan hasil BMI dan memantau progres kesehatanmu.',
+                      style: TextStyle(color: _muted, fontSize: 11.5),
+                    ),
+                    const SizedBox(height: 9),
+                    Row(children: [
+                      Expanded(child: FilledButton(
+                        onPressed: () => context.push('/login'),
+                        style: FilledButton.styleFrom(backgroundColor: _blue),
+                        child: const Text('Masuk'),
+                      )),
+                      const SizedBox(width: 8),
+                      Expanded(child: OutlinedButton(
+                        onPressed: () => context.push('/register'),
+                        style: OutlinedButton.styleFrom(foregroundColor: _blue),
+                        child: const Text('Daftar'),
+                      )),
+                    ]),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            // Kartu BMI dan tombol cek disatukan dalam panel gradasi
+            // biru ke ungu, mengikuti tampilan referensi pengguna.
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(24),
+                gradient: const LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [Color(0xFF91B7FF), Color(0xFFB799FF)],
+                ),
+              ),
+              child: Column(
+                children: [
+                  _latest(latest),
+                  const SizedBox(height: 19),
+                  KeyedSubtree(
+                    key: _ctaTourKey,
+                    child: Material(color: Colors.white, borderRadius: BorderRadius.circular(15),
+                      child: _callToAction()),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
             const Text('Fitur Cepat', style: TextStyle(color: _ink, fontSize: 16, fontWeight: FontWeight.w800)),
             const SizedBox(height: 11),
-            LayoutBuilder(
+            KeyedSubtree(
+              key: _quickTourKey,
+              child: LayoutBuilder(
               builder: (context, constraints) {
                 // Dua kolom pada HP sangat sempit; empat di ukuran biasa.
                 // Tinggi item tetap menghindari RenderFlex overflow.
@@ -335,36 +638,45 @@ class _HomeScreenState extends State<HomeScreen> {
                   physics: const NeverScrollableScrollPhysics(),
                   mainAxisSpacing: 11,
                   crossAxisSpacing: 8,
-                  mainAxisExtent: columns == 4 ? 98 : 102,
+                  mainAxisExtent: columns == 4 ? 92 : 102,
                   children: [
-                _tile(icon: Icons.calculate_outlined, label: 'Kalkulator\nBMI', action: () => context.push('/calculator')),
-                _tile(icon: Icons.description_outlined, label: 'Rekomendasi\nGaya Hidup', action: () => context.push('/recommendations')),
-                _tile(icon: Icons.assignment_outlined, label: 'Riwayat', action: () => context.push('/history')),
-                _tile(icon: Icons.bar_chart_outlined, label: 'Grafik\nPerkembangan', action: () => context.push('/progress')),
+                _tile(icon: Icons.calculate_outlined, label: 'Kalkulator\nBMI', action: () => _openFeature('/calculator')),
+                _tile(icon: Icons.description_outlined, label: 'Rekomendasi\nGaya Hidup', action: () => _openFeature('/recommendations')),
+                _tile(icon: Icons.assignment_outlined, label: 'Riwayat', action: () => _openFeature('/history')),
+                _tile(icon: Icons.bar_chart_outlined, label: 'Grafik\nPerkembangan', action: () => _openFeature('/progress')),
                 _tile(icon: Icons.track_changes_outlined, label: 'Target BMI', action: _openTarget),
-                _tile(icon: Icons.trending_up, label: 'ProgresBMIku', action: () => context.push('/progress')),
-                _tile(icon: Icons.notifications_none_outlined, label: 'Pengingat', action: () => context.push('/reminders')),
-                _tile(icon: Icons.person_outline, label: 'Profil', action: () => context.push('/profile')),
+                _tile(icon: Icons.trending_up, label: 'ProgresBMIku', action: () => _openFeature('/progress')),
+                _tile(icon: Icons.notifications_none_outlined, label: 'Pengingat', action: () => _openFeature('/reminders')),
+                _tile(icon: Icons.person_outline, label: 'Profil', action: () => _openFeature('/profile')),
                   ],
                 );
               },
+              ),
             ),
             const SizedBox(height: 20),
-            _progress(history),
-            const SizedBox(height: 23),
-            Row(
-              children: [
-                const Expanded(child: Text('Artikel Terbaru',
-                    style: TextStyle(color: _ink, fontWeight: FontWeight.w800, fontSize: 16))),
-                TextButton(
-                  onPressed: () => context.push('/articles'),
-                  style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3)),
-                  child: const Text('Lihat Semua ›', style: TextStyle(color: _blue, fontSize: 11)),
-                ),
-              ],
+            KeyedSubtree(key: _progressTourKey, child: _progress(history, displayedGoal)),
+            const SizedBox(height: 16),
+            KeyedSubtree(
+              key: _articlesTourKey,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(child: Text('Artikel Terbaru',
+                          style: TextStyle(color: _ink, fontWeight: FontWeight.w800, fontSize: 16))),
+                      TextButton(
+                        onPressed: () => _openFeature('/articles'),
+                        style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 3)),
+                        child: const Text('Lihat Semua ›', style: TextStyle(color: _blue, fontSize: 11)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 9),
+                  _articles(articles),
+                ],
+              ),
             ),
-            const SizedBox(height: 9),
-            _articles(articles),
           ],
         ),
       ),
