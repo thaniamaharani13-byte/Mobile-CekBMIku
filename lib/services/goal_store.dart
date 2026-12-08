@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
+import 'api_client.dart';
+import 'api_config.dart';
+import 'api_store.dart';
 
 /// Target tersimpan per akun dan hanya di perangkat ini (prototipe offline).
 /// Hasil BMI/berat berasal dari pemeriksaan aktual, bukan angka contoh UI.
@@ -72,7 +75,30 @@ class GoalStore {
   String _key(String email, String suffix) =>
       'cekbmiku_${email.trim().toLowerCase()}_$suffix';
 
+  /// Target dari server (bentuk JSON sama dengan BmiGoal.toJson).
+  BmiGoal _goalFromApi(Map<String, dynamic> j) {
+    DateTime day(dynamic v) => DateTime.tryParse('${v ?? ''}') ?? DateTime.now();
+    return BmiGoal(
+      kind: j['kind'] == 'weight' ? GoalKind.weight : GoalKind.bmi,
+      value: (j['value'] as num).toDouble(),
+      createdAt: (DateTime.tryParse('${j['createdAt'] ?? ''}') ?? DateTime.now()).toLocal(),
+      startDate: day(j['startDate']),
+      deadline: day(j['deadline']),
+      baselineValue: (j['baselineValue'] as num?)?.toDouble(),
+      heightAtCreation: (j['heightAtCreation'] as num?)?.toDouble(),
+    );
+  }
+
   Future<BmiGoal?> getTarget(String email) async {
+    if (ApiConfig.enabled && ApiSession.isUser) {
+      try {
+        final res = await ApiClient.instance.get('/goal');
+        final data = res is Map ? res['data'] : null;
+        return data is Map ? _goalFromApi(Map<String, dynamic>.from(data)) : null;
+      } on ApiException {
+        // Server tidak terjangkau: pakai salinan lokal di bawah.
+      }
+    }
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_key(email, 'goal_record'));
     if (raw != null) {
@@ -95,6 +121,10 @@ class GoalStore {
   }
 
   Future<void> saveTarget(String email, BmiGoal target) async {
+    if (ApiConfig.enabled && ApiSession.isUser) {
+      // Gagal menyimpan ke server akan dilaporkan oleh layar Target.
+      await ApiClient.instance.put('/goal', target.toJson());
+    }
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_key(email, 'goal_record'), jsonEncode(target.toJson()));
     final bmi = target.targetBmi;

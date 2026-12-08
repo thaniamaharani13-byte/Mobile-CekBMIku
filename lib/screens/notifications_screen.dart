@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
-import '../blocs/auth/auth_bloc.dart';
-import '../services/notification_store.dart';
+import '../cubits/article/article_cubit.dart';
+import '../cubits/notification/notification_cubit.dart';
+import '../models/models.dart';
 
 /// Halaman notifikasi berdasarkan desain "Notifikasi" dan "Notifikasi Kosong".
-/// Data pemberitahuan contoh disimpan lokal per akun. Hapus semua bersifat
-/// permanen untuk list tersebut (tidak muncul lagi setiap buka halaman).
+/// Isinya diambil dari database per akun: akun baru kosong, dan kabar artikel
+/// baru muncul setelah admin mempublikasikannya.
 class NotificationsScreen extends StatefulWidget {
   const NotificationsScreen({super.key});
 
@@ -22,46 +23,38 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   static const _border = Color(0xFFDDE7F5);
   static const _wash = Color(0xFFEEF3FF);
 
-  NotificationStore? _store;
-  List<AppNotice> _notices = const [];
-  bool _loading = true;
-
   @override
   void initState() {
     super.initState();
-    final email = context.read<AuthBloc>().state.user?.email;
-    // Route guard prevents anonymous access. Fallback remains local-only.
-    _store = NotificationStore(email ?? 'guest');
-    _load();
+    // Selalu ambil yang terbaru saat halaman dibuka.
+    context.read<NotificationCubit>().refresh();
   }
 
-  Future<void> _load() async {
-    try {
-      final items = await _store!.load();
-      if (!mounted) return;
-      setState(() {
-        _notices = items;
-        _loading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _loading = false);
+  Future<void> _open(AppNotice item) async {
+    final cubit = context.read<NotificationCubit>();
+    await cubit.markRead(item.id);
+    final articleId = item.articleId;
+    if (articleId == null || !mounted) return;
+
+    // Pastikan artikelnya sudah ada di daftar sebelum halaman detail dibuka.
+    final articles = context.read<ArticleCubit>();
+    if (articles.findById(articleId) == null) {
+      await articles.load(silent: true);
     }
+    if (!mounted) return;
+    final article = articles.findById(articleId);
+    if (article == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Artikel ini sudah tidak tersedia.')),
+      );
+      return;
+    }
+    await context.push<bool>('/articles/$articleId', extra: article);
   }
 
-  Future<void> _update(List<AppNotice> items) async {
-    setState(() => _notices = items);
-    await _store?.save(items);
-  }
+  Future<void> _remove(String id) => context.read<NotificationCubit>().remove(id);
 
-  Future<void> _markRead(AppNotice item) async {
-    if (!item.unread) return;
-    await _update(_notices.map((n) => n.id == item.id ? n.copyWith(unread: false) : n).toList());
-  }
-
-  Future<void> _remove(String id) async => _update(_notices.where((n) => n.id != id).toList());
-
-  Future<void> _removeAll() async => _update([]);
+  Future<void> _removeAll() => context.read<NotificationCubit>().clear();
 
   static String _date(DateTime date) {
     const months = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
@@ -76,6 +69,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   IconData _iconFor(String key) {
     switch (key) {
+      case 'article': return Icons.article_outlined;
       case 'target': return Icons.flag_outlined;
       case 'bmi': return Icons.monitor_heart_outlined;
       case 'heart': return Icons.favorite_border;
@@ -92,7 +86,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       border: Border.all(color: _border), borderRadius: BorderRadius.circular(16)),
     child: InkWell(
       borderRadius: BorderRadius.circular(16),
-      onTap: () => _markRead(item),
+      onTap: () => _open(item),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(13, 13, 12, 12),
         child: Row(
@@ -175,7 +169,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         const Text('Tidak ada notifikasi',
           style: TextStyle(color: _ink, fontWeight: FontWeight.w800, fontSize: 20)),
         const SizedBox(height: 9),
-        const Text('Semua notifikasi telah dihapus. Pengingat dan kabar sehat berikutnya akan muncul di sini.',
+        const Text('Belum ada notifikasi. Kabar artikel baru untuk kategori BMI-mu akan muncul di sini.',
           textAlign: TextAlign.center,
           style: TextStyle(color: _muted, fontSize: 12.2, height: 1.5)),
       ]),
@@ -184,7 +178,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final items = [..._notices]..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final notifications = context.watch<NotificationCubit>().state;
+    final loading = notifications.status == NotificationStatus.loading &&
+        notifications.items.isEmpty;
+    final items = [...notifications.items]
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
     final unread = items.where((n) => n.unread).length;
     final today = DateTime.now();
     final yesterday = today.subtract(const Duration(days: 1));
@@ -214,7 +212,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               child: Text('Pembaruan dan pengingat untuk sehatmu.',
                 style: TextStyle(color: _muted, fontSize: 13)),
             ),
-            if (_loading)
+            if (loading)
               const Expanded(child: Center(child: CircularProgressIndicator()))
             else ...[
               Padding(
@@ -244,7 +242,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 Expanded(child: _empty())
               else
                 Expanded(
-                  child: ListView(
+                  child: RefreshIndicator(
+                    onRefresh: () => context.read<NotificationCubit>().refresh(),
+                    child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(24, 3, 24, 25),
                     children: [
                       _group('Hari ini', _date(today), todayItems),
@@ -258,6 +259,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           style: TextStyle(color: _muted, fontSize: 10))),
                       ]),
                     ],
+                  ),
                   ),
                 ),
             ],

@@ -2,13 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
+import 'package:url_launcher/url_launcher.dart';
+
 import '../blocs/auth/auth_bloc.dart';
 import '../cubits/profile/profile_cubit.dart';
-import '../data/lifestyle_tips.dart';
+import '../cubits/recommendation/recommendation_cubit.dart';
 import '../models/models.dart';
+import '../models/recommendation_models.dart';
+import '../widgets/recommendation_scope.dart';
 
 /// Tiga tab rekomendasi sesuai Figma: Makanan, Aktivitas Fisik, Gaya Hidup.
-/// Semua gambar tersimpan sebagai asset lokal dari screenshot UI milik pengguna.
+/// Isinya diambil dari database sesuai kategori BMI terbaru pengguna
+/// (tabel makanan_vitamin dan lifestyle_suggestions).
 /// Tidak ada bottom navigation pada halaman detail ini (seperti pada desain).
 class LifestyleRecommendationsScreen extends StatefulWidget {
   const LifestyleRecommendationsScreen({super.key, this.initialTab = 0});
@@ -43,6 +48,15 @@ class _LifestyleRecommendationsScreenState
       // Baca riwayat akun yang login, bukan data contoh dari desain.
       context.read<ProfileCubit>().load(email);
     }
+  }
+
+  /// Kategori BMI dari hasil pemeriksaan terbaru (null = belum pernah mengecek).
+  String? _latestCategory(List<BmiResult> history) {
+    if (history.isEmpty) return null;
+    final items = [...history]
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final category = items.first.category;
+    return category.isEmpty ? null : category;
   }
 
   String _bmiLabel(List<BmiResult> history) {
@@ -153,7 +167,48 @@ class _LifestyleRecommendationsScreenState
     );
   }
 
-  Widget _tip(LifestyleTip tip) => Container(
+  static const _tabLabels = ['Makanan', 'Aktivitas Fisik', 'Gaya Hidup'];
+
+  static IconData _tabIcon(int tab) => switch (tab) {
+        0 => Icons.restaurant_outlined,
+        1 => Icons.directions_run_outlined,
+        _ => Icons.favorite_border,
+      };
+
+  Future<void> _openSource(String url) async {
+    try {
+      final opened =
+          await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+      if (!opened && mounted) _toast('Tidak dapat membuka tautan. Periksa aplikasi browser.');
+    } catch (_) {
+      if (mounted) _toast('Gagal membuka tautan.');
+    }
+  }
+
+  void _toast(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  Widget _tipImage(LifestyleSuggestionItem tip, int tab) {
+    Widget placeholder() => Container(
+          width: 72,
+          height: 91,
+          color: _summaryBg,
+          child: Icon(_tabIcon(tab), color: _blue),
+        );
+    final url = tip.imageUrl;
+    if (url == null) return placeholder();
+    return Image.network(
+      url,
+      width: 72,
+      height: 91,
+      fit: BoxFit.cover,
+      errorBuilder: (context, error, stackTrace) => placeholder(),
+      loadingBuilder: (context, child, progress) =>
+          progress == null ? child : placeholder(),
+    );
+  }
+
+  Widget _tip(LifestyleSuggestionItem tip, int tab) => Container(
         width: double.infinity,
         padding: const EdgeInsets.all(11),
         constraints: const BoxConstraints(minHeight: 113),
@@ -167,18 +222,7 @@ class _LifestyleRecommendationsScreenState
           children: [
             ClipRRect(
               borderRadius: BorderRadius.circular(11),
-              child: Image.asset(
-                tip.asset,
-                width: 72,
-                height: 91,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) => Container(
-                  width: 72,
-                  height: 91,
-                  color: _summaryBg,
-                  child: const Icon(Icons.image_outlined, color: _blue),
-                ),
-              ),
+              child: _tipImage(tip, tab),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -196,12 +240,28 @@ class _LifestyleRecommendationsScreenState
                           fontWeight: FontWeight.w800,
                         )),
                     const SizedBox(height: 7),
-                    Text(tip.description,
+                    Text(tip.content,
                         style: const TextStyle(
                           color: _muted,
                           fontSize: 10.6,
                           height: 1.42,
                         )),
+                    if (tip.sourceUrl != null) ...[
+                      const SizedBox(height: 6),
+                      InkWell(
+                        onTap: () => _openSource(tip.sourceUrl!),
+                        borderRadius: BorderRadius.circular(8),
+                        child: const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 3),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Text('Baca sumber',
+                                style: TextStyle(color: _blue, fontSize: 10.6, fontWeight: FontWeight.w700)),
+                            SizedBox(width: 3),
+                            Icon(Icons.open_in_new, color: _blue, size: 12),
+                          ]),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -210,19 +270,190 @@ class _LifestyleRecommendationsScreenState
         ),
       );
 
-  @override
-  Widget build(BuildContext context) {
-    final history = context.watch<ProfileCubit>().state.history;
+  /// Kartu daftar (saran makanan / vitamin dari tabel makanan_vitamin).
+  Widget _adviceCard(String title, IconData icon, List<String> lines) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(17),
+          border: Border.all(color: _border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: _summaryBg,
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(icon, color: _blue, size: 19),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(title,
+                    style: const TextStyle(
+                        color: _ink, fontSize: 12.6, fontWeight: FontWeight.w800)),
+              ),
+            ]),
+            const SizedBox(height: 11),
+            ...lines.map((line) => Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(top: 6),
+                        child: CircleAvatar(radius: 2.5, backgroundColor: _blue),
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          line.replaceFirst(RegExp(r'^\s*(?:[-•*]|\d+[.)])\s+'), ''),
+                          style: const TextStyle(
+                              color: _muted, fontSize: 10.9, height: 1.42),
+                        ),
+                      ),
+                    ],
+                  ),
+                )),
+          ],
+        ),
+      );
+
+  Widget _message({
+    required IconData icon,
+    required String title,
+    required String text,
+    String? actionLabel,
+    VoidCallback? onAction,
+  }) =>
+      Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 80,
+              height: 80,
+              decoration: BoxDecoration(
+                color: _summaryBg,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Icon(icon, color: _blue, size: 38),
+            ),
+            const SizedBox(height: 17),
+            Text(title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: _ink, fontWeight: FontWeight.w800, fontSize: 17)),
+            const SizedBox(height: 8),
+            Text(text,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: _muted, fontSize: 12, height: 1.5)),
+            if (actionLabel != null) ...[
+              const SizedBox(height: 16),
+              FilledButton(onPressed: onAction, child: Text(actionLabel)),
+            ],
+          ]),
+        ),
+      );
+
+  Widget _content(BuildContext scopeContext, String category, RecommendationState rec) {
+    final data = rec.data;
+    if (data == null) {
+      if (rec.status == RecommendationStatus.failure) {
+        return _message(
+          icon: Icons.cloud_off_outlined,
+          title: 'Rekomendasi belum bisa dimuat',
+          text: 'Periksa koneksi ke server, lalu coba lagi.',
+          actionLabel: 'Coba Lagi',
+          onAction: () =>
+              scopeContext.read<RecommendationCubit>().load(category, force: true),
+        );
+      }
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    final tab = _selected;
+    final widgets = <Widget>[];
+    if (tab == 0) {
+      if (data.foodItems.isNotEmpty) {
+        widgets.add(_adviceCard('Saran Makanan', Icons.restaurant_outlined, data.foodItems));
+      }
+      if (data.vitaminItems.isNotEmpty) {
+        widgets.add(_adviceCard('Vitamin & Suplemen', Icons.medication_outlined, data.vitaminItems));
+      }
+    }
+    for (final tip in data.suggestions.where((t) => t.tab == tab)) {
+      widgets.add(_tip(tip, tab));
+    }
+
+    if (widgets.isEmpty) {
+      return _message(
+        icon: _tabIcon(tab),
+        title: 'Belum ada rekomendasi',
+        text:
+            'Rekomendasi ${_tabLabels[tab].toLowerCase()} untuk kategori ${data.category} belum tersedia di database.',
+      );
+    }
+
     const footers = [
       'Pilih makanan beragam dan sesuaikan porsinya dengan kebutuhan tubuh.',
       'Mulai perlahan sesuai kemampuan. Berhenti jika nyeri atau pusing; konsultasikan kondisi khusus dengan tenaga kesehatan.',
       'Saran umum untuk kebiasaan sehari-hari, bukan pengganti nasihat medis. Sesuaikan dengan kebutuhan dan kondisi pribadi.',
     ];
-    final tips = switch (_selected) {
-      0 => LifestyleTips.food,
-      1 => LifestyleTips.activity,
-      _ => LifestyleTips.lifestyle,
-    };
+
+    return RefreshIndicator(
+      onRefresh: () =>
+          scopeContext.read<RecommendationCubit>().load(category, force: true),
+      child: ListView.separated(
+        key: ValueKey<int>(tab),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.only(bottom: 18),
+        itemCount: widgets.length + 1,
+        separatorBuilder: (_, index) =>
+            SizedBox(height: index == widgets.length - 1 ? 16 : 12),
+        itemBuilder: (context, index) {
+          if (index == widgets.length) {
+            return Text(
+              footers[tab],
+              style: const TextStyle(color: _muted, fontSize: 10.4, height: 1.5),
+            );
+          }
+          return widgets[index];
+        },
+      ),
+    );
+  }
+
+  Widget _body(ProfileState profile) {
+    final category = _latestCategory(profile.history);
+    if (category == null) {
+      if (profile.status == ProfileStatus.loading ||
+          profile.status == ProfileStatus.initial) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      return _message(
+        icon: Icons.monitor_heart_outlined,
+        title: 'Belum ada data BMI',
+        text:
+            'Hitung BMI-mu lebih dulu agar rekomendasi makanan, aktivitas fisik, dan gaya hidup sesuai kategorimu.',
+        actionLabel: 'Hitung BMI',
+        onAction: () => context.go('/calculator'),
+      );
+    }
+    return RecommendationScope(
+      category: category,
+      builder: (context, rec) => _content(context, category, rec),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final profile = context.watch<ProfileCubit>().state;
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -259,32 +490,11 @@ class _LifestyleRecommendationsScreenState
             child: Column(
               children: [
                 const SizedBox(height: 8),
-                _bmiSummary(history),
+                _bmiSummary(profile.history),
                 const SizedBox(height: 16),
                 _tabs(),
                 const SizedBox(height: 16),
-                Expanded(
-                  child: ListView.separated(
-                    key: ValueKey<int>(_selected),
-                    padding: const EdgeInsets.only(bottom: 18),
-                    itemCount: tips.length + 1,
-                    separatorBuilder: (_, index) =>
-                        SizedBox(height: index == tips.length - 1 ? 16 : 12),
-                    itemBuilder: (context, index) {
-                      if (index == tips.length) {
-                        return Text(
-                          footers[_selected],
-                          style: const TextStyle(
-                            color: _muted,
-                            fontSize: 10.4,
-                            height: 1.5,
-                          ),
-                        );
-                      }
-                      return _tip(tips[index]);
-                    },
-                  ),
-                ),
+                Expanded(child: _body(profile)),
               ],
             ),
           ),

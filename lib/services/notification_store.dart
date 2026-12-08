@@ -2,61 +2,54 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/models.dart';
+import 'api_config.dart';
+import 'api_store.dart';
 import 'goal_store.dart';
 import 'local_store.dart';
 
-/// Notifikasi lokal untuk prototipe. Tidak menggunakan push notification OS.
-class AppNotice {
-  const AppNotice({
-    required this.id,
-    required this.title,
-    required this.message,
-    required this.createdAt,
-    required this.icon,
-    this.unread = false,
-  });
+export '../models/models.dart' show AppNotice;
 
-  final String id;
-  final String title;
-  final String message;
-  final DateTime createdAt;
-  final String icon;
-  final bool unread;
-
-  AppNotice copyWith({bool? unread}) => AppNotice(
-        id: id,
-        title: title,
-        message: message,
-        createdAt: createdAt,
-        icon: icon,
-        unread: unread ?? this.unread,
-      );
-
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'title': title,
-        'message': message,
-        'createdAt': createdAt.toIso8601String(),
-        'icon': icon,
-        'unread': unread,
-      };
-
-  factory AppNotice.fromJson(Map<String, dynamic> json) => AppNotice(
-        id: json['id'] as String,
-        title: json['title'] as String,
-        message: json['message'] as String,
-        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ?? DateTime.now(),
-        icon: json['icon'] as String? ?? 'bell',
-        unread: json['unread'] as bool? ?? false,
-      );
-}
-
+/// Notifikasi milik satu akun.
+///
+/// Mode server (ApiConfig.enabled = true): diambil dari tabel notifications di
+/// database. Akun baru otomatis kosong, dan pemberitahuan artikel baru muncul
+/// setelah admin mempublikasikan artikel.
+///
+/// Mode lokal (ApiConfig.enabled = false): perilaku lama, contoh notifikasi
+/// disimpan di perangkat.
 class NotificationStore {
   NotificationStore(this.email);
 
   final String email;
+  final ApiStore _api = ApiStore();
 
   String get _key => 'notifications_v1_${Uri.encodeComponent(email.toLowerCase())}';
+
+  /// Ambil daftar notifikasi. null = server tidak terjangkau (daftar lama dibiarkan).
+  Future<List<AppNotice>?> fetch() async {
+    if (ApiConfig.enabled) return _api.getNotices();
+    return load();
+  }
+
+  Future<void> markRead(String id) async {
+    if (ApiConfig.enabled) return _api.markNoticeRead(id);
+    final items = await load();
+    await save(items.map((n) => n.id == id ? n.copyWith(unread: false) : n).toList());
+  }
+
+  Future<void> remove(String id) async {
+    if (ApiConfig.enabled) return _api.deleteNotice(id);
+    final items = await load();
+    await save(items.where((n) => n.id != id).toList());
+  }
+
+  Future<void> clear() async {
+    if (ApiConfig.enabled) return _api.clearNotices();
+    await save(<AppNotice>[]);
+  }
+
+  // ------------------------------------------------------------ mode lokal
 
   Future<List<AppNotice>> load() async {
     final prefs = await SharedPreferences.getInstance();
@@ -67,13 +60,10 @@ class NotificationStore {
             .map((e) => AppNotice.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList();
       } catch (_) {
-        // If locally stored demo data is corrupted, show an empty list rather
-        // than crashing the page. A valid deletion ([]) remains deleted.
         return [];
       }
     }
-    // Demo notices are created once, with any available real BMI and target
-    // data rather than hardcoded fictional values from the mockup.
+    // Contoh notifikasi dibuat sekali, memakai data BMI dan target yang ada.
     final history = await LocalStore().historyFor(email);
     final goal = await GoalStore().getGoal(email);
     final now = DateTime.now();

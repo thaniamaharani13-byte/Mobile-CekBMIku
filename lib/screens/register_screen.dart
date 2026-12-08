@@ -6,7 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../cubits/register/register_cubit.dart';
 
 /// Halaman pendaftaran mengikuti desain CekBMIku.
-/// Umur dan jenis kelamin dilengkapi belakangan melalui Edit Profil.
+/// Tanggal lahir dan jenis kelamin dilengkapi belakangan melalui Edit Profil.
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
 

@@ -95,7 +95,7 @@ class BmiReminderService {
       throw StateError('Zona waktu perangkat tidak dikenali: $name');
     }
     const settings = InitializationSettings(
-      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      android: AndroidInitializationSettings('ic_stat_cekbmiku'),
       iOS: DarwinInitializationSettings(
         requestAlertPermission: false,
         requestBadgePermission: false,
@@ -187,5 +187,35 @@ class BmiReminderService {
   Future<void> cancel(String email) async {
     await initialize();
     await _plugin.cancel(_notificationId(email));
+  }
+
+  /// Tampilkan notifikasi sistem sekarang (mis. artikel baru dari admin).
+  /// Hanya muncul bila izin notifikasi sudah diberikan; gagal secara diam-diam.
+  Future<void> showNow({
+    required int id,
+    required String title,
+    required String body,
+  }) async {
+    try {
+      await initialize();
+      if (!await hasPermission()) return;
+      await _plugin.show(
+        id,
+        title,
+        body,
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'cekbmiku_new_articles',
+            'Artikel Kesehatan Baru',
+            channelDescription: 'Kabar artikel baru dari admin CekBMIKu',
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+          iOS: DarwinNotificationDetails(),
+        ),
+      );
+    } catch (_) {
+      // Notifikasi sistem opsional; daftar di dalam aplikasi tetap terisi.
+    }
   }
 }

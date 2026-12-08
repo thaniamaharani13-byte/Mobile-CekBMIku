@@ -21,10 +21,28 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     AuthAppStarted event,
     Emitter<AuthState> emit,
   ) async {
-    // Setiap pembukaan aplikasi diawali dengan Beranda pratinjau.
-    // Data akun lokal tetap disimpan, tetapi akses fitur hanya diberikan
-    // setelah pengguna melakukan login pada sesi ini.
-    emit(const AuthState(status: AuthStatus.guest));
+    emit(const AuthState(status: AuthStatus.loading));
+    try {
+      await _store.restoreSession();
+      if (await _store.hasRememberedAdmin()) {
+        await _store.completeOnboarding();
+        emit(const AuthState(status: AuthStatus.adminAuthenticated));
+        return;
+      }
+      final user = await _store.currentUser();
+      if (user != null) {
+        await _store.completeOnboarding();
+        emit(AuthState(status: AuthStatus.authenticated, user: user));
+        return;
+      }
+      emit(const AuthState(status: AuthStatus.guest));
+    } catch (_) {
+      // Token yang masih tersimpan tidak dihapus ketika jaringan bermasalah.
+      emit(const AuthState(
+        status: AuthStatus.failure,
+        message: 'Sesi belum dapat diperiksa. Periksa koneksi server lalu coba lagi.',
+      ));
+    }
   }
 
   Future<void> _onLogin(
@@ -42,37 +60,52 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
 
     emit(const AuthState(status: AuthStatus.loading));
 
-    if (await _store.loginAdmin(
-      identity,
-      event.password,
-      rememberMe: event.rememberMe,
-    )) {
-      emit(const AuthState(status: AuthStatus.adminAuthenticated));
-      return;
-    }
+    try {
+      if (await _store.loginAdmin(
+        identity,
+        event.password,
+        rememberMe: event.rememberMe,
+      )) {
+        emit(const AuthState(status: AuthStatus.adminAuthenticated));
+        return;
+      }
 
-    final user = await _store.loginUser(
-      identity,
-      event.password,
-      rememberMe: event.rememberMe,
-    );
-    if (user == null) {
+      final user = await _store.loginUser(
+        identity,
+        event.password,
+        rememberMe: event.rememberMe,
+      );
+      if (user == null) {
+        emit(AuthState(
+          status: AuthStatus.failure,
+          message: _store.lastLoginError ?? 'Email/username atau password salah.',
+        ));
+        return;
+      }
+
+      emit(AuthState(status: AuthStatus.authenticated, user: user));
+    } catch (_) {
       emit(const AuthState(
         status: AuthStatus.failure,
-        message: 'Email/username atau password salah.',
+        message: 'Sesi login tidak dapat disimpan. Silakan coba lagi.',
       ));
-      return;
     }
-
-    emit(AuthState(status: AuthStatus.authenticated, user: user));
   }
 
   Future<void> _onLogout(
     AuthLogoutRequested event,
     Emitter<AuthState> emit,
   ) async {
-    await _store.logout();
-    emit(const AuthState(status: AuthStatus.guest));
+    try {
+      await _store.logout();
+      emit(const AuthState(status: AuthStatus.guest));
+    } catch (_) {
+      emit(AuthState(
+        status: state.status,
+        user: state.user,
+        message: 'Sesi belum dapat dihapus. Silakan coba keluar lagi.',
+      ));
+    }
   }
 
   void _onUserUpdated(

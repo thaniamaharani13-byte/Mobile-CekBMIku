@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../blocs/auth/auth_bloc.dart';
+import '../cubits/notification/notification_cubit.dart';
 import 'package:go_router/go_router.dart';
 
 /// Kerangka halaman sesudah login.
@@ -100,10 +101,18 @@ class ShellScreen extends StatelessWidget {
           IconButton(
             tooltip: 'Notifikasi',
             onPressed: () => _openProtected(context, '/notifications'),
-            icon: const Icon(
-              Icons.notifications_none_outlined,
-              color: blue,
-              size: 25,
+            icon: BlocBuilder<NotificationCubit, NotificationState>(
+              buildWhen: (a, b) => a.unreadCount != b.unreadCount,
+              builder: (context, state) => Badge(
+                // Titik/angka merah hanya muncul bila ada notifikasi belum dibaca.
+                isLabelVisible: state.unreadCount > 0,
+                label: Text(state.unreadCount > 9 ? '9+' : '${state.unreadCount}'),
+                child: const Icon(
+                  Icons.notifications_none_outlined,
+                  color: blue,
+                  size: 25,
+                ),
+              ),
             ),
           ),
           const SizedBox(width: 10),

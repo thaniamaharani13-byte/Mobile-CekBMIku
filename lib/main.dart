@@ -9,11 +9,13 @@ import 'blocs/bmi/bmi_bloc.dart';
 import 'core/app_theme.dart';
 import 'cubits/admin/admin_cubit.dart';
 import 'cubits/article/article_cubit.dart';
+import 'cubits/notification/notification_cubit.dart';
 import 'cubits/feedback/feedback_cubit.dart';
 import 'cubits/profile/profile_cubit.dart';
 import 'cubits/register/register_cubit.dart';
 import 'router/app_router.dart';
 import 'services/local_store.dart';
+import 'services/push_service.dart';
 import 'screens/splash_screen.dart';
 import 'screens/onboarding_screen.dart';
 
@@ -62,12 +64,25 @@ class _CekBmikuAppState extends State<CekBmikuApp>
   late Future<void> _startup;
   bool _splashFinished = false;
   bool _onboardingFinished = false;
+  bool _savingOnboarding = false;
+  late final ArticleCubit _articleCubit;
+  late final NotificationCubit _notificationCubit;
+  StreamSubscription<AuthState>? _pushAuthSub;
+  Map<String, dynamic>? _pendingPush;
+  bool _appStageReady = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _articleCubit = ArticleCubit(widget.store);
+    _notificationCubit = NotificationCubit(
+      widget.authBloc,
+      onNewNotices: () => unawaited(_refreshArticles()),
+    );
+    _pushAuthSub = widget.authBloc.stream.listen(_syncPushAuth);
     _startup = _initializeApp();
+    unawaited(_initializePush());
 
     // Pengaturan sistem tidak boleh menahan tampilnya frame pertama.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -81,13 +96,77 @@ class _CekBmikuAppState extends State<CekBmikuApp>
     try {
       await widget.store.seed().timeout(const Duration(seconds: 25));
       debugPrint('CEKBMI STARTUP: data lokal siap');
+      final result = widget.authBloc.stream.firstWhere(
+            (state) => state.status != AuthStatus.initial &&
+            state.status != AuthStatus.loading,
+      );
       widget.authBloc.add(const AuthAppStarted());
-      debugPrint('CEKBMI STARTUP: autentikasi dimulai');
+      final auth = await result;
+      if (auth.status == AuthStatus.failure) {
+        throw StateError(auth.message ?? 'Sesi belum dapat diperiksa.');
+      }
+      _onboardingFinished = auth.isAuthenticated || auth.isAdmin ||
+          await widget.store.hasCompletedOnboarding();
+      widget.appRouter.showWelcomeOnStart = !_onboardingFinished;
+      debugPrint('CEKBMI STARTUP: autentikasi selesai');
+      unawaited(_refreshArticles());
     } catch (error, stackTrace) {
       debugPrint('CEKBMI STARTUP ERROR: $error');
       debugPrintStack(stackTrace: stackTrace);
       rethrow;
     }
+  }
+
+  // Firebase tidak boleh menghalangi pemulihan sesi atau startup aplikasi.
+  Future<void> _initializePush() async {
+    try {
+      await PushService.instance.init(
+        onForegroundMessage: () {
+          unawaited(_notificationCubit.refresh(announce: false));
+          unawaited(_refreshArticles());
+        },
+        onOpen: _handlePushOpen,
+      );
+      if (mounted) _syncPushAuth(widget.authBloc.state);
+    } catch (error) {
+      debugPrint('CEKBMI PUSH: inisialisasi gagal: $error');
+    }
+  }
+
+  void _syncPushAuth(AuthState auth) {
+    // Loading/failure sementara bukan logout. Jangan membatalkan token FCM.
+    if (auth.isAuthenticated) {
+      unawaited(PushService.instance.setLoggedIn(true));
+    } else if (auth.status == AuthStatus.guest || auth.isAdmin) {
+      unawaited(PushService.instance.setLoggedIn(false));
+    }
+  }
+
+  Future<void> _refreshArticles() async {
+    if (!mounted || _articleCubit.isClosed) return;
+    try {
+      await _articleCubit.load(silent: true);
+    } catch (error) {
+      debugPrint('CEKBMI: penyegaran artikel gagal: $error');
+    }
+  }
+
+  void _handlePushOpen(Map<String, dynamic> data) {
+    if (!mounted) return;
+    _pendingPush = data;
+    if (_appStageReady) _openPendingPush();
+  }
+
+  Future<void> _openPendingPush() async {
+    final data = _pendingPush;
+    if (data == null || !mounted || !_appStageReady) return;
+    _pendingPush = null;
+    final id = '${data['article_id'] ?? ''}'.trim();
+    final target = RegExp(r'^\d+$').hasMatch(id)
+        ? '/articles/$id'
+        : '/notifications';
+    await _refreshArticles();
+    if (mounted) widget.appRouter.router.push(target);
   }
 
   Future<void> _applySafeSystemUi() async {
@@ -117,6 +196,9 @@ class _CekBmikuAppState extends State<CekBmikuApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_applySafeSystemUi());
+      unawaited(_initializePush());
+      unawaited(_notificationCubit.refresh(announce: !PushService.instance.active));
+      unawaited(_refreshArticles());
     }
   }
 
@@ -124,6 +206,9 @@ class _CekBmikuAppState extends State<CekBmikuApp>
   void dispose() {
     _restoreBarsTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_pushAuthSub?.cancel());
+    unawaited(_notificationCubit.close());
+    unawaited(_articleCubit.close());
     super.dispose();
   }
 
@@ -191,7 +276,7 @@ class _CekBmikuAppState extends State<CekBmikuApp>
                   const Icon(Icons.error_outline,
                       size: 44, color: Color(0xFF2962EF)),
                   const SizedBox(height: 16),
-                  const Text('CekBMIku belum dapat memuat data lokal.',
+                  const Text('CekBMIku belum dapat memuat data atau memeriksa sesi. Periksa koneksi server lalu coba lagi.',
                       textAlign: TextAlign.center),
                   const SizedBox(height: 14),
                   FilledButton(
@@ -208,8 +293,7 @@ class _CekBmikuAppState extends State<CekBmikuApp>
       );
     }
 
-    // Tampilkan pengenalan fitur setelah splash. Setelah selesai,
-    // router membuka Beranda dengan pop-up sambutan pengunjung.
+    // Pengenalan hanya sekali; sesi yang dipulihkan langsung ke aplikasi.
     if (!_onboardingFinished) {
       return MaterialApp(
         key: const ValueKey('stage-onboarding'),
@@ -217,15 +301,30 @@ class _CekBmikuAppState extends State<CekBmikuApp>
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light,
         home: OnboardingScreen(
-          onFinished: () {
-            if (!mounted || _onboardingFinished) return;
-            setState(() => _onboardingFinished = true);
+          onFinished: () async {
+            if (!mounted || _onboardingFinished || _savingOnboarding) return;
+            _savingOnboarding = true;
+            try {
+              await widget.store.completeOnboarding();
+              if (mounted) setState(() => _onboardingFinished = true);
+            } catch (error) {
+              // Tetap izinkan masuk pada sesi ini jika penyimpanan gagal.
+              debugPrint('CEKBMI: status onboarding tidak tersimpan: $error');
+              if (mounted) setState(() => _onboardingFinished = true);
+            } finally {
+              _savingOnboarding = false;
+            }
           },
         ),
       );
     }
 
     debugPrint('CEKBMI STARTUP: membuka halaman aplikasi');
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _appStageReady = true;
+      _openPendingPush();
+    });
     return KeyedSubtree(
       key: const ValueKey('stage-app'),
       child: MultiBlocProvider(
@@ -234,7 +333,8 @@ class _CekBmikuAppState extends State<CekBmikuApp>
           BlocProvider(create: (_) => RegisterCubit(widget.store)),
           BlocProvider(create: (_) => BmiBloc(widget.store)),
           BlocProvider(create: (_) => ProfileCubit(widget.store)),
-          BlocProvider(create: (_) => ArticleCubit(widget.store)..load()),
+          BlocProvider.value(value: _articleCubit),
+          BlocProvider.value(value: _notificationCubit),
           BlocProvider(create: (_) => FeedbackCubit(widget.store)),
           BlocProvider(create: (_) => AdminCubit(widget.store)),
         ],

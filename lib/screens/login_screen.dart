@@ -22,7 +22,6 @@ class _LoginScreenState extends State<LoginScreen> {
   final _identity = TextEditingController();
   final _password = TextEditingController();
   bool _hidePassword = true;
-  bool _rememberMe = false;
   bool _loginRequested = false;
 
   @override
@@ -40,7 +39,7 @@ class _LoginScreenState extends State<LoginScreen> {
           AuthLoginSubmitted(
             identity: _identity.text.trim(),
             password: _password.text,
-            rememberMe: _rememberMe,
+            rememberMe: true,
           ),
         );
   }
@@ -227,36 +226,14 @@ class _LoginScreenState extends State<LoginScreen> {
                                           : null,
                                 ),
                                 const SizedBox(height: 12),
-                                Row(
+                                const Row(
                                   children: [
-                                    SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: Checkbox(
-                                        value: _rememberMe,
-                                        side: const BorderSide(
-                                          color: _primaryBlue,
-                                          width: 1.6,
-                                        ),
-                                        activeColor: _primaryBlue,
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(4),
-                                        ),
-                                        materialTapTargetSize:
-                                            MaterialTapTargetSize.shrinkWrap,
-                                        onChanged: (value) => setState(
-                                          () => _rememberMe = value ?? false,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    GestureDetector(
-                                      onTap: () => setState(
-                                        () => _rememberMe = !_rememberMe,
-                                      ),
-                                      child: const Text(
-                                        'Ingat saya',
+                                    Icon(Icons.lock_outline, size: 17,
+                                        color: _primaryBlue),
+                                    SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        'Sesi tersimpan hingga kamu keluar dari akun.',
                                         style: TextStyle(
                                           fontSize: 12,
                                           color: Color(0xFF8091AD),

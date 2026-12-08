@@ -28,9 +28,15 @@ class AppRouter {
   AppRouter(this.authBloc);
 
   final AuthBloc authBloc;
+  // Diatur saat startup, sebelum GoRouter dibangun.
+  bool showWelcomeOnStart = true;
 
   late final GoRouter router = GoRouter(
-    initialLocation: '/home?welcome=1',
+    initialLocation: authBloc.state.isAdmin
+        ? '/admin'
+        : (authBloc.state.isAuthenticated || !showWelcomeOnStart
+            ? '/home'
+            : '/home?welcome=1'),
     refreshListenable: GoRouterRefreshStream(authBloc.stream),
     redirect: _redirect,
     routes: [
@@ -183,8 +189,13 @@ class AppRouter {
       return '/login?redirect=${Uri.encodeComponent(state.uri.toString())}';
     }
 
-    // Sesi tersimpan tidak otomatis melewati pop-up sambutan / Login.
-    if (isPublic || isPreview) return null;
+    // Login manual tetap ditangani listener LoginScreen agar tujuan awal
+    // tidak hilang. Sesi pulih memakai initialLocation Beranda/Admin.
+    if (isPublic) return null;
+    if (isPreview && (state.uri.queryParameters.containsKey('welcome') ||
+        state.uri.queryParameters.containsKey('tour'))) {
+      return auth.isAdmin ? '/admin' : '/home';
+    }
 
     if (auth.isAdmin) {
       return location == '/admin' ? null : '/admin';

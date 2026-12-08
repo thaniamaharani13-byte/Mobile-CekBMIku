@@ -41,26 +41,37 @@ class ProfileCubit extends Cubit<ProfileState> {
   Future<void> updateProfile({
     required AppUser current,
     required String name,
-    required String ageText,
+    required DateTime? birthDate,
     required String gender,
   }) async {
-    final age = int.tryParse(ageText.trim());
-    if (name.trim().isEmpty || age == null || age <= 0) {
+    if (name.trim().isEmpty || birthDate == null ||
+        birthDate.year < 1900 ||
+        AppUser.calculateAge(birthDate, DateTime.now()) <= 0) {
       emit(ProfileState(
         status: ProfileStatus.failure,
         user: current,
-        message: 'Nama dan umur harus diisi dengan benar.',
+        message: 'Isi nama dan tanggal lahir yang valid (minimal 1 tahun).',
       ));
       return;
     }
 
     final updated = current.copyWith(
       name: name.trim(),
-      age: age,
+      birthDate: DateTime(birthDate.year, birthDate.month, birthDate.day),
       gender: gender,
     );
 
-    await _store.updateUser(updated);
+    emit(ProfileState(status: ProfileStatus.loading, user: current));
+    try {
+      await _store.updateUser(updated);
+    } catch (e) {
+      emit(ProfileState(
+        status: ProfileStatus.failure,
+        user: current,
+        message: 'Profil belum tersimpan: $e',
+      ));
+      return;
+    }
     final history = await _store.historyFor(updated.email);
     emit(ProfileState(
       status: ProfileStatus.updated,

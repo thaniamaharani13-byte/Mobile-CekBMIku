@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../blocs/auth/auth_bloc.dart';
 import '../cubits/profile/profile_cubit.dart';
+import '../models/models.dart';
 import '../widgets/common_widgets.dart';
 
 class EditProfileScreen extends StatefulWidget {
@@ -15,7 +16,8 @@ class EditProfileScreen extends StatefulWidget {
 
 class _EditProfileScreenState extends State<EditProfileScreen> {
   late final TextEditingController _name;
-  late final TextEditingController _age;
+  late final TextEditingController _birthDateController;
+  DateTime? _birthDate;
   String? _gender;
 
   @override
@@ -28,8 +30,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       text: user.name,
     );
 
-    _age = TextEditingController(
-      text: user.age > 0 ? user.age.toString() : '',
+    _birthDate = user.birthDate;
+    _birthDateController = TextEditingController(
+      text: _birthDate == null ? '' : _dateLabel(_birthDate!),
     );
 
     _gender = (user.gender == 'L' || user.gender == 'P')
@@ -40,8 +43,42 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   @override
   void dispose() {
     _name.dispose();
-    _age.dispose();
+    _birthDateController.dispose();
     super.dispose();
+  }
+
+  String _dateLabel(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}/'
+      '${date.month.toString().padLeft(2, '0')}/${date.year}';
+
+  Future<void> _pickBirthDate() async {
+    final now = DateTime.now();
+    final first = DateTime(1900);
+    var last = DateTime(now.year - 1, now.month, now.day);
+    // Tangani 29 Februari saat tahun sebelumnya bukan tahun kabisat.
+    if (AppUser.calculateAge(last, now) < 1) {
+      last = DateTime(last.year, last.month, last.day - 1);
+    }
+    final requested = _birthDate ?? DateTime(now.year - 18, now.month, now.day);
+    final initial = requested.isBefore(first)
+        ? first
+        : (requested.isAfter(last) ? last : requested);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: first,
+      lastDate: last,
+      initialDatePickerMode: DatePickerMode.year,
+      initialEntryMode: DatePickerEntryMode.calendarOnly,
+      helpText: 'Pilih Tanggal Lahir',
+      cancelText: 'Batal',
+      confirmText: 'Pilih',
+    );
+    if (!mounted || picked == null) return;
+    setState(() {
+      _birthDate = DateTime(picked.year, picked.month, picked.day);
+      _birthDateController.text = _dateLabel(_birthDate!);
+    });
   }
 
   void _save() {
@@ -56,7 +93,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     context.read<ProfileCubit>().updateProfile(
       current: current,
       name: _name.text,
-      ageText: _age.text,
+      birthDate: _birthDate,
       gender: _gender!,
     );
   }
@@ -111,10 +148,17 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               const SizedBox(height: 14),
 
               TextField(
-                controller: _age,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'Umur',
+                controller: _birthDateController,
+                readOnly: true,
+                onTap: _pickBirthDate,
+                decoration: InputDecoration(
+                  labelText: 'Tanggal Lahir',
+                  hintText: 'DD/MM/YYYY',
+                  suffixIcon: const Icon(Icons.calendar_today_outlined),
+                  helperText: _birthDate == null
+                      ? 'Pilih tanggal lahir untuk menghitung umur otomatis.'
+                      : 'Umur saat ini: ${AppUser.calculateAge(_birthDate!, DateTime.now())} tahun',
+                  helperMaxLines: 2,
                 ),
               ),
 

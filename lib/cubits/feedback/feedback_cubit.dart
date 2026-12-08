@@ -24,15 +24,23 @@ class FeedbackCubit extends Cubit<FeedbackState> {
     }
 
     emit(const FeedbackState(status: FeedbackStatus.loading));
-    await _store.addFeedback(
-      FeedbackItem(
-        id: DateTime.now().microsecondsSinceEpoch.toString(),
-        userEmail: user.email,
-        userName: user.name,
-        message: message.trim(),
-        createdAt: DateTime.now(),
-      ),
-    );
+    try {
+      await _store.addFeedback(
+        FeedbackItem(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          userEmail: user.email,
+          userName: user.name,
+          message: message.trim(),
+          createdAt: DateTime.now(),
+        ),
+      );
+    } catch (e) {
+      emit(FeedbackState(
+        status: FeedbackStatus.failure,
+        message: 'Masukan belum terkirim: $e',
+      ));
+      return;
+    }
     emit(const FeedbackState(
       status: FeedbackStatus.success,
       message: 'Terima kasih, masukan berhasil dikirim.',

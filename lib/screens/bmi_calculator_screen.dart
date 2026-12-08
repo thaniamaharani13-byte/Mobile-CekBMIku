@@ -4,11 +4,14 @@ import 'package:go_router/go_router.dart';
 
 import '../blocs/auth/auth_bloc.dart';
 import '../blocs/bmi/bmi_bloc.dart';
+import '../cubits/article/article_cubit.dart';
 import '../cubits/profile/profile_cubit.dart';
 import '../core/broca_calculator.dart';
-import '../data/editorial_articles.dart';
 import '../models/models.dart';
+import '../models/recommendation_models.dart';
+import '../cubits/recommendation/recommendation_cubit.dart';
 import '../widgets/feature_guide_host.dart';
+import '../widgets/recommendation_scope.dart';
 
 /// Kalkulator BMI dengan hasil langsung di halaman (bukan pindah ke route lain).
 /// Navbar tetap berada di ShellScreen ketika halaman ini digulir.
@@ -304,18 +307,62 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
   }
 
   // Konten tambahan hanya muncul setelah pengguna memiliki hasil BMI.
-  // Kotak Makanan dan Vitamin sengaja belum berisi saran, sesuai desain.
-  Widget _tips() {
-    final foodArticle = editorialArticles[3];
-    final activityArticle = editorialArticles[1];
+  // Saran makanan, vitamin, artikel, dan gaya hidup diambil dari database
+  // sesuai kategori BMI hasil pemeriksaan.
+  Widget _tips(String category) {
+    return RecommendationScope(
+      category: category,
+      builder: (context, rec) => _tipsContent(context, category, rec),
+    );
+  }
+
+  Widget _tipsContent(
+    BuildContext context,
+    String category,
+    RecommendationState rec,
+  ) {
+    final data = rec.data;
+    final allArticles = context.watch<ArticleCubit>().state.articles;
+    var articles = allArticles.where((a) => a.category == category).take(2).toList();
+    if (articles.isEmpty) articles = allArticles.take(2).toList();
+
+    // Satu rekomendasi pertama dari tiap tab (maksimal dua tautan).
+    final lifestyleLinks = <LifestyleSuggestionItem>[];
+    if (data != null) {
+      for (var tab = 0; tab < 3 && lifestyleLinks.length < 2; tab++) {
+        for (final tip in data.suggestions) {
+          if (tip.tab == tab) {
+            lifestyleLinks.add(tip);
+            break;
+          }
+        }
+      }
+    }
+    const tabSubtitles = [
+      'Ketuk untuk melihat rekomendasi makanan sehat',
+      'Ketuk untuk melihat rekomendasi aktivitas fisik',
+      'Ketuk untuk melihat rekomendasi gaya hidup',
+    ];
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const Text('Rekomendasi untukmu',
           style: TextStyle(color: _navy, fontSize: 16, fontWeight: FontWeight.w800)),
       const SizedBox(height: 12),
+      if (rec.status == RecommendationStatus.loading)
+        const LinearProgressIndicator(),
+      if (rec.status == RecommendationStatus.failure)
+        Row(children: [
+          const Expanded(child: Text('Saran belum bisa dimuat. Periksa koneksi ke server.')),
+          TextButton(
+            onPressed: () => context.read<RecommendationCubit>().load(category, force: true),
+            child: const Text('Coba lagi'),
+          ),
+        ]),
+      if (rec.status == RecommendationStatus.loaded && (data?.foodItems.isEmpty ?? true) && (data?.vitaminItems.isEmpty ?? true))
+        const Text('Saran makanan dan vitamin belum tersedia untuk kategori ini.'),
       LayoutBuilder(builder: (context, constraints) {
-        final food = _emptyAdvice(Icons.restaurant_outlined, 'Makanan');
-        final vitamin = _emptyAdvice(Icons.medication_outlined, 'Vitamin');
+        final food = _adviceBox(Icons.restaurant_outlined, 'Makanan', data?.foodItems ?? const [], 0);
+        final vitamin = _adviceBox(Icons.medication_outlined, 'Vitamin', data?.vitaminItems ?? const [], 0);
         if (constraints.maxWidth < 260) {
           return Column(children: [food, const SizedBox(height: 10), vitamin]);
         }
@@ -330,40 +377,74 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
       const SizedBox(height: 19),
       _sectionTitle('Artikel Kesehatan', Icons.menu_book_outlined),
       const SizedBox(height: 13),
-      _listLink(
-        title: foodArticle.article.title,
-        subtitle: 'Ketuk untuk melihat detail artikel',
-        onTap: () => context.push(
-          '/articles/${foodArticle.article.id}',
-          extra: foodArticle.article,
+      if (articles.isEmpty)
+        const Text('Belum ada artikel kesehatan dari admin.',
+            style: TextStyle(color: _muted, fontSize: 11.5)),
+      for (var i = 0; i < articles.length; i++) ...[
+        if (i > 0) const SizedBox(height: 10),
+        _listLink(
+          title: articles[i].title,
+          subtitle: 'Ketuk untuk melihat detail artikel',
+          onTap: () => context.push('/articles/${articles[i].id}', extra: articles[i]),
         ),
-      ),
-      const SizedBox(height: 10),
-      _listLink(
-        title: activityArticle.article.title,
-        subtitle: 'Ketuk untuk melihat detail artikel',
-        onTap: () => context.push(
-          '/articles/${activityArticle.article.id}',
-          extra: activityArticle.article,
-        ),
-      ),
+      ],
       const SizedBox(height: 22),
       const Divider(color: _border, height: 1),
       const SizedBox(height: 19),
       _sectionTitle('Rekomendasi Gaya Hidup', Icons.favorite_border),
       const SizedBox(height: 13),
-      _listLink(
-        title: 'Perbanyak Konsumsi Sayuran',
-        subtitle: 'Ketuk untuk melihat rekomendasi makanan sehat',
-        onTap: () => context.push('/recommendations?tab=0'),
-      ),
-      const SizedBox(height: 10),
-      _listLink(
-        title: 'Rutin Beraktivitas Fisik',
-        subtitle: 'Ketuk untuk melihat rekomendasi aktivitas fisik',
-        onTap: () => context.push('/recommendations?tab=1'),
-      ),
+      if (lifestyleLinks.isEmpty)
+        _listLink(
+          title: 'Lihat rekomendasi gaya hidup',
+          subtitle: 'Sesuai kategori BMI-mu',
+          onTap: () => context.push('/recommendations?tab=0'),
+        ),
+      for (var i = 0; i < lifestyleLinks.length; i++) ...[
+        if (i > 0) const SizedBox(height: 10),
+        _listLink(
+          title: lifestyleLinks[i].title,
+          subtitle: tabSubtitles[lifestyleLinks[i].tab],
+          onTap: () => context.push('/recommendations?tab=${lifestyleLinks[i].tab}'),
+        ),
+      ],
     ]);
+  }
+
+  /// Kotak saran singkat (maksimal 3 baris) dari tabel makanan_vitamin.
+  /// Tanpa data, tampil sebagai kotak kosong seperti desain awal.
+  Widget _adviceBox(IconData icon, String title, List<String> lines, int tab) {
+    if (lines.isEmpty) return _emptyAdvice(icon, title);
+    final shown = lines.take(3).map((l) => l.replaceFirst(RegExp(r'^\s*(?:[-•*]|\d+[.)])\s+'), '')).toList();
+    return InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: () => context.push('/recommendations?tab=$tab'),
+      child: Container(
+        width: double.infinity,
+        constraints: const BoxConstraints(minHeight: 102),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: _border),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(icon, color: _blue, size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Text(title,
+                style: const TextStyle(color: _navy, fontWeight: FontWeight.w800, fontSize: 12.5))),
+          ]),
+          const SizedBox(height: 10),
+          ...shown.map((line) => Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Text('• $line',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: _muted, fontSize: 10.5, height: 1.35)),
+              )),
+        ]),
+      ),
+    );
   }
 
   Widget _emptyAdvice(IconData icon, String title) => Container(
@@ -531,7 +612,7 @@ class _BmiCalculatorScreenState extends State<BmiCalculatorScreen> {
                 _reference(),
                 if (result != null) ...[
                   const SizedBox(height: 18),
-                  _tips(),
+                  _tips(result.category),
                 ],
                 const SizedBox(height: 12),
                 const Text('BMI adalah indikator awal untuk orang dewasa, bukan diagnosis medis. Konsultasikan hasil dengan tenaga kesehatan jika diperlukan.',

@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 import '../core/app_theme.dart';
 import '../data/app_content.dart';
 import '../models/models.dart';
+import '../cubits/recommendation/recommendation_cubit.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/recommendation_scope.dart';
 
 class ResultScreen extends StatelessWidget {
   const ResultScreen({super.key, required this.result});
@@ -69,11 +71,22 @@ class ResultScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 18),
-            _InfoCard(title: 'Saran Makanan', text: foodSuggestion(item.category)),
-            const SizedBox(height: 12),
-            _InfoCard(
-              title: 'Vitamin & Kebiasaan',
-              text: vitaminSuggestion(item.category),
+            // Saran makanan dan vitamin diambil dari database sesuai kategori.
+            RecommendationScope(
+              category: item.category,
+              builder: (context, rec) => Column(
+                children: [
+                  _InfoCard(
+                    title: 'Saran Makanan',
+                    text: _adviceText(rec, rec.data?.foodItems),
+                  ),
+                  const SizedBox(height: 12),
+                  _InfoCard(
+                    title: 'Vitamin & Kebiasaan',
+                    text: _adviceText(rec, rec.data?.vitaminItems),
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: 20),
             FilledButton(
@@ -85,6 +98,20 @@ class ResultScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+final _bulletPrefix = RegExp(r'^\s*(?:[-•*]|\d+[.)])\s+');
+
+String _adviceText(RecommendationState rec, List<String>? lines) {
+  if (lines != null && lines.isNotEmpty) {
+    final cleaned = lines.map((l) => l.replaceFirst(_bulletPrefix, ''));
+    return cleaned.map((l) => '• $l').join('\n');
+  }
+  if (rec.data != null) return 'Belum ada saran untuk kategori ini di database.';
+  if (rec.status == RecommendationStatus.failure) {
+    return 'Saran belum bisa dimuat. Periksa koneksi ke server.';
+  }
+  return 'Memuat saran...';
 }
 
 class _InfoCard extends StatelessWidget {

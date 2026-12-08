@@ -6,7 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../blocs/auth/auth_bloc.dart';
 import '../cubits/article/article_cubit.dart';
-import '../data/editorial_articles.dart';
+import '../widgets/article_image.dart';
 import '../cubits/profile/profile_cubit.dart';
 import '../models/models.dart';
 import '../router/app_transitions.dart';
@@ -398,12 +398,33 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  // Artikel terbaru dari katalog lokal: tata letak sesuai referensi beranda.
+  // Dua artikel terbaru dari database: tata letak sesuai referensi beranda.
   Widget _articles(ArticleState state) {
-    final featured = editorialArticles[0];
-    final secondary = editorialArticles[1];
-    final first = featured.article;
-    final second = secondary.article;
+    final items = state.articles;
+    if (items.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: _border),
+          borderRadius: BorderRadius.circular(15),
+        ),
+        child: Row(children: [
+          const Icon(Icons.menu_book_outlined, color: _blue, size: 22),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              state.status == ArticleStatus.loading
+                  ? 'Memuat artikel...'
+                  : 'Belum ada artikel. Artikel kesehatan dari admin akan muncul di sini.',
+              style: const TextStyle(color: _muted, fontSize: 11.5, height: 1.45),
+            ),
+          ),
+        ]),
+      );
+    }
+    final first = items[0];
+    final second = items.length > 1 ? items[1] : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -423,15 +444,11 @@ class _HomeScreenState extends State<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Image.asset(
-                    first.image,
+                  ArticleImage(
+                    article: first,
                     height: 119,
+                    width: double.infinity,
                     fit: BoxFit.cover,
-                    errorBuilder: (context, error, stackTrace) =>
-                        const SizedBox(
-                          height: 119,
-                          child: Center(child: Icon(Icons.image_outlined, color: _blue)),
-                        ),
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(13, 13, 13, 14),
@@ -442,7 +459,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             _tag(first.category),
-                            Text(featured.readTime,
+                            Text('${first.readMinutes} menit baca',
                               style: const TextStyle(color: _muted, fontSize: 10)),
                           ],
                         ),
@@ -460,62 +477,61 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        Material(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(15),
-          child: InkWell(
+        if (second != null) ...[
+          const SizedBox(height: 12),
+          Material(
+            color: Colors.white,
             borderRadius: BorderRadius.circular(15),
-            onTap: () => _openArticle(second),
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border.all(color: _border),
-                borderRadius: BorderRadius.circular(15),
-              ),
-              padding: const EdgeInsets.all(12),
-              child: Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(11),
-                    child: Image.asset(
-                      second.image,
-                      width: 70,
-                      height: 72,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) =>
-                        Container(width: 70, height: 72, color: _wash,
-                          child: const Icon(Icons.image_outlined, color: _blue)),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(15),
+              onTap: () => _openArticle(second),
+              child: Container(
+                decoration: BoxDecoration(
+                  border: Border.all(color: _border),
+                  borderRadius: BorderRadius.circular(15),
+                ),
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(11),
+                      child: ArticleImage(
+                        article: second,
+                        width: 70,
+                        height: 72,
+                        fit: BoxFit.cover,
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(children: [
-                          _tag(second.category),
-                          const SizedBox(width: 6),
-                          Flexible(child: Text(secondary.readTime,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: _muted, fontSize: 9.5))),
-                        ]),
-                        const SizedBox(height: 5),
-                        Text(second.title,
-                          maxLines: 2, overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: _ink, fontSize: 12.3,
-                            height: 1.25, fontWeight: FontWeight.w800)),
-                        const SizedBox(height: 4),
-                        Text(second.description,
-                          maxLines: 2, overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(color: _muted, height: 1.35, fontSize: 10)),
-                      ],
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            _tag(second.category),
+                            const SizedBox(width: 6),
+                            Flexible(child: Text('${second.readMinutes} menit baca',
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: _muted, fontSize: 9.5))),
+                          ]),
+                          const SizedBox(height: 5),
+                          Text(second.title,
+                            maxLines: 2, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: _ink, fontSize: 12.3,
+                              height: 1.25, fontWeight: FontWeight.w800)),
+                          const SizedBox(height: 4),
+                          Text(second.description,
+                            maxLines: 2, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: _muted, height: 1.35, fontSize: 10)),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
-        ),
+        ],
       ],
     );
   }

@@ -11,10 +11,15 @@ class ArticleCubit extends Cubit<ArticleState> {
 
   final LocalStore _store;
 
-  Future<void> load() async {
-    emit(const ArticleState(status: ArticleStatus.loading));
+  /// Muat artikel dari database. [silent] = tanpa mengosongkan daftar yang
+  /// sedang tampil (dipakai saat menyegarkan di latar belakang).
+  Future<void> load({bool silent = false}) async {
+    if (!silent || state.status == ArticleStatus.initial) {
+      emit(state.copyWith(status: ArticleStatus.loading));
+    }
     final articles = await _store.getArticles();
     final favorites = await _store.getFavoriteArticleIds();
+    if (isClosed) return;
     emit(ArticleState(
       status: ArticleStatus.loaded,
       articles: articles,

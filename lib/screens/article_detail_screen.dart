@@ -5,8 +5,8 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_theme.dart';
 import '../cubits/article/article_cubit.dart';
-import '../data/editorial_articles.dart';
 import '../models/models.dart';
+import '../widgets/article_image.dart';
 import '../widgets/common_widgets.dart';
 
 class ArticleDetailScreen extends StatelessWidget {
@@ -51,8 +51,8 @@ class ArticleDetailScreen extends StatelessWidget {
               children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(22),
-                  child: Image.asset(
-                    article.image,
+                  child: ArticleImage(
+                    article: article,
                     height: 250,
                     width: double.infinity,
                     fit: BoxFit.cover,
@@ -67,29 +67,52 @@ class ArticleDetailScreen extends StatelessWidget {
                       ),
                 ),
                 const SizedBox(height: 8),
-                Center(child: Chip(label: Text(article.category))),
+                Center(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      Chip(label: Text(article.category)),
+                      if (article.topicCategory != null)
+                        Chip(label: Text(article.topicCategory!)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Center(
+                  child: Text(
+                    [
+                      if (article.publishedAt != null) _date(article.publishedAt!),
+                      '${article.readMinutes} menit baca',
+                    ].join(' · '),
+                    style: const TextStyle(color: Color(0xFF788BAB), fontSize: 11),
+                  ),
+                ),
                 const SizedBox(height: 14),
                 Text(
                   article.description,
                   style: const TextStyle(height: 1.6),
                 ),
-                const SizedBox(height: 28),
-                FilledButton.icon(
-                  onPressed: () => _openArticleWebsite(context, article),
-                  icon: const Icon(Icons.open_in_new, size: 18),
-                  label: const Text('Baca Selengkapnya'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF2D2F45),
-                    foregroundColor: Colors.white,
-                    minimumSize: const Size.fromHeight(48),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(13)),
+                if (article.sourceUrl != null) ...[
+                  const SizedBox(height: 28),
+                  FilledButton.icon(
+                    onPressed: () => _openArticleWebsite(context, article),
+                    icon: const Icon(Icons.open_in_new, size: 18),
+                    label: const Text('Baca Selengkapnya'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF2D2F45),
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size.fromHeight(48),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(13)),
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                const Text('Membuka bacaan terkait di situs resmi Kementerian Kesehatan.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Color(0xFF788BAB), fontSize: 11)),
+                  const SizedBox(height: 10),
+                  const Text('Membuka sumber artikel di browser.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Color(0xFF788BAB), fontSize: 11)),
+                ],
               ],
             ),
           ),
@@ -98,9 +121,14 @@ class ArticleDetailScreen extends StatelessWidget {
     );
   }
 
+  static String _date(DateTime date) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+    return '${date.day} ${months[date.month - 1]} ${date.year}';
+  }
+
   Future<void> _openArticleWebsite(BuildContext context, ArticleItem article) async {
-    final url = articleWebsiteLinks[article.id];
-    if (url == null) {
+    final url = article.sourceUrl;
+    if (url == null || Uri.tryParse(url) == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Tautan artikel belum tersedia.')),
       );
@@ -127,9 +155,6 @@ class ArticleDetailScreen extends StatelessWidget {
   ArticleItem? _findArticle(List<ArticleItem> articles, String id) {
     for (final article in articles) {
       if (article.id == id) return article;
-    }
-    for (final entry in editorialArticles) {
-      if (entry.article.id == id) return entry.article;
     }
     return null;
   }
