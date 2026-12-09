@@ -1,0 +1,63 @@
+# Laravel environment
+.env
+.env.*
+!.env.example
+
+# Dependencies
+/vendor/
+/node_modules/
+
+# Firebase credentials
+/storage/app/firebase-auth.json
+*firebase-adminsdk*.json
+*service-account*.json
+*service_account*.json
+firebase.json
+firebase-auth.json
+credentials.json
+
+# Laravel generated files
+/public/build
+/public/hot
+/public/storage
+/bootstrap/cache/*.php
+/storage/*.key
+/storage/pail
+
+# Local database
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+
+# Secret files
+auth.json
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+secrets/
+
+# Testing
+.phpunit.result.cache
+.phpunit.cache/
+
+# Local configuration
+Homestead.json
+Homestead.yaml
+
+# IDE
+/.idea/
+/.vscode/
+/.fleet/
+/.nova/
+/.zed/
+
+# Temporary files
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db

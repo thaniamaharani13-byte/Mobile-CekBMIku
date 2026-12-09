@@ -1,0 +1,81 @@
+# CekBMIku Backend - lingkungan pengembangan.
+# Laravel berada di folder ./src. Jalankan semua perintah dari folder ini.
+name: cekbmiku
+
+services:
+  # PHP 8.3 + Composer: menjalankan Laravel (php-fpm).
+  app:
+    build:
+      context: ./docker/php
+    container_name: cekbmiku_app
+    working_dir: /var/www/html
+    restart: unless-stopped
+    volumes:
+      - ./src:/var/www/html
+      - ./docker/php/local.ini:/usr/local/etc/php/conf.d/local.ini
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - cekbmiku
+
+  # Nginx: pintu masuk HTTP ke Laravel. Buka http://localhost:8000
+  web:
+    image: nginx:1.27-alpine
+    container_name: cekbmiku_web
+    restart: unless-stopped
+    ports:
+      - "8000:80"
+    volumes:
+      - ./src:/var/www/html
+      - ./docker/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app
+    networks:
+      - cekbmiku
+
+  # MySQL 8. Dari komputer sendiri (DBeaver/HeidiSQL) pakai port 3307.
+  db:
+    image: mysql:8.0
+    container_name: cekbmiku_db
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: ${DB_DATABASE:-cekbmiku}
+      MYSQL_USER: ${DB_USERNAME:-cekbmiku}
+      MYSQL_PASSWORD: ${DB_PASSWORD:-secret}
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-root}
+    ports:
+      - "3307:3306"
+    volumes:
+      - dbdata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+    networks:
+      - cekbmiku
+
+  # phpMyAdmin untuk melihat tabel lewat browser: http://localhost:8081
+  phpmyadmin:
+    image: phpmyadmin:5
+    container_name: cekbmiku_pma
+    restart: unless-stopped
+    environment:
+      PMA_HOST: db
+      PMA_USER: root
+      PMA_PASSWORD: ${DB_ROOT_PASSWORD:-root}
+    ports:
+      - "8081:80"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - cekbmiku
+
+networks:
+  cekbmiku:
+
+volumes:
+  dbdata:
