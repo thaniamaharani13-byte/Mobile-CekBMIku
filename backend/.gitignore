@@ -1,0 +1,4 @@
+# Laravel di ./src punya .gitignore sendiri (vendor, .env, dst).
+.env
+.DS_Store
+Thumbs.db

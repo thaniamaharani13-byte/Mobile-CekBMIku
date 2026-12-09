@@ -1,0 +1,74 @@
+# =====================================
+# CEKBMIKU - SECURITY CONFIGURATION
+# =====================================
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Dependencies
+vendor/
+node_modules/
+
+# Firebase and Google credentials
+*firebase-adminsdk*.json
+*service-account*.json
+*service_account*.json
+*serviceAccount*.json
+firebase.json
+firebase-auth.json
+firebase_credentials.json
+firebase-credentials.json
+credentials.json
+google-services.json
+GoogleService-Info.plist
+
+# Secret files
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+auth.json
+.npmrc
+
+# Laravel generated cache
+/src/bootstrap/cache/*.php
+/src/storage/logs/*.log
+/src/storage/framework/cache/
+/src/storage/framework/sessions/
+/src/storage/framework/views/
+/src/storage/app/private/**
+/src/storage/app/public/**
+!/src/storage/app/private/.gitignore
+!/src/storage/app/public/.gitignore
+/src/public/storage
+/src/public/hot
+
+# Database backup and local database
+*.sql
+*.sqlite
+*.sqlite3
+*.dump
+
+# Docker local data
+/docker-data/
+/mysql-data/
+/db-data/
+
+# Local configuration
+docker-compose.override.yml
+
+# IDE and operating system
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.log
+*.tmp
+*.bak
