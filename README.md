@@ -12,6 +12,12 @@ Versi ini merupakan refactor dari project CekBMIKu agar sesuai materi kuliah:
 - Redirect / auth guard
 - SharedPreferences sebagai local persistence
 
+## Desain UI/UX (Figma)
+
+Desain antarmuka aplikasi CekBMIKu dibuat menggunakan Figma.
+
+🔗 [Lihat Desain Mobile CekBMIKu](https://www.figma.com/design/WZsH5wGFQL7y2Y7dDT5zCn/Mobile_CekBMIku?node-id=0-1&t=KIiP0jjhBuhWN5Vz-1)
+
 ## Struktur penting
 
 ```text
